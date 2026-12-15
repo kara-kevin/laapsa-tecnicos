@@ -94,3 +94,74 @@ footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
 .foto-picker .foto-input{position:absolute;inset:0;z-index:2;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px}
 .foto-picker .foto-input:focus-visible + .foto-btn{outline:3px solid var(--blue);outline-offset:2px}
 .foto-picker:active .foto-btn{filter:brightness(.94)}
+
+/* Historial: registro tocable + descarga */
+.hist-item{display:flex;gap:10px;align-items:center;padding:0;overflow:hidden}
+.hist-main{flex:1;text-align:left;background:#fff;border:0;padding:12px;font:inherit;color:inherit;cursor:pointer}
+.hist-abrir{display:block;color:var(--blue);font-weight:700;margin-top:4px}
+.hist-descargar{margin:0 10px 0 0;white-space:nowrap}
+@media(max-width:600px){.hist-item{align-items:stretch}.hist-descargar{margin:10px 10px 10px 0;padding:10px}}
+.detalle-acciones{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.detalle-acciones .btn{margin-top:0}
+
+/* FOR-021: réplica del formato de Drive (carta, membrete y pie) */
+.for021-scroll{overflow-x:auto;padding:4px 2px 18px}
+.for021-page{position:relative;width:1056px;min-height:1365px;margin:0 auto 22px;background:#fff;color:#111;
+  padding:34px 48px 92px;box-shadow:0 2px 14px rgba(0,0,0,.18);font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:1.25}
+.for021-page::before{content:"";position:absolute;inset:0 0 auto;height:92px;
+  background:linear-gradient(165deg,#fff 0 54%,#f7b500 55% 62%,#003e7e 63% 78%,#001f4d 79% 100%);
+  clip-path:polygon(0 0,100% 0,100% 58%,72% 100%,38% 72%,0 92%)}
+.for021-page::after{content:"";position:absolute;inset:auto 0 0;height:54px;
+  background:linear-gradient(8deg,#001f4d 0 34%,#003e7e 35% 58%,#f7b500 59% 68%,#fff 69% 100%);
+  clip-path:polygon(0 42%,38% 72%,72% 30%,100% 58%,100% 100%,0 100%)}
+.for021-head{position:relative;z-index:1;display:flex;align-items:flex-start;gap:22px;min-height:76px}
+.for021-logo{width:205px;height:auto;margin-top:2px}
+.for021-title{font-size:35px;font-weight:800;letter-spacing:-.5px;padding-top:8px;white-space:nowrap}
+.for021-code{margin-left:auto;background:#000;color:#fff;font-weight:800;font-size:22px;padding:7px 16px;margin-top:8px}
+.for021-page-num{text-align:right;font-style:italic;margin:8px 54px 18px 0}
+.for021-meta{display:grid;grid-template-columns:1fr 1fr;gap:10px 54px;margin:26px 0 18px;font-size:18px}
+.for021-dato{display:inline-block;min-width:90px;border-bottom:1px solid #111;padding:0 6px 1px;font-weight:600}
+.for021-main{display:grid;grid-template-columns:705px 255px;border:2px solid #111}
+.for021-table{border-collapse:collapse;width:100%;font-size:15px}
+.for021-table th,.for021-table td{border:1px solid #111;padding:3px 5px;text-align:center;vertical-align:middle;height:25px}
+.for021-temp-table th{font-size:14px;line-height:1.15}
+.for021-temp-table .for021-pos{text-align:left;width:104px}
+.for021-molino{width:34px;font-size:18px}
+.for021-vertical{width:34px;line-height:1.05}
+.for021-temp{font-weight:700;font-size:17px}
+.for021-side{border-left:2px solid #111;padding:8px 10px;display:flex;flex-direction:column;gap:22px;font-size:16px}
+.for021-side .for021-dato{min-width:58px}
+.for021-extra{border-top:1px solid #999;padding-top:8px;font-size:14px;color:#333}
+.for021-obs{width:100%;border-collapse:collapse;margin-top:22px;font-size:16px}
+.for021-obs td{border:1px solid #111;height:31px;padding:4px 8px;vertical-align:top}
+.for021-footer{position:absolute;z-index:1;left:48px;right:48px;bottom:34px;display:flex;align-items:flex-end;gap:30px;font-size:16px;line-height:1.35}
+.for021-link{color:#0645ad;text-decoration:underline}
+.for021-klantenn{width:220px;margin-left:auto}
+.for021-recibio{text-align:right;margin:18px 20px 34px 0;font-size:18px}
+.for021-linea{display:inline-block;width:230px;border-bottom:1px solid #111;height:22px;vertical-align:bottom}
+.for021-linea.corta{width:110px;margin-left:34px}
+.for021-instruccion{font-size:18px;margin:0 0 22px}
+.for021-check-table th{font-size:14px;line-height:1.15;height:58px}
+.for021-check-table td{height:27px;font-size:18px;font-weight:700}
+.for021-check-table .for021-pos{text-align:left;width:118px;font-weight:400;font-size:16px}
+.for021-gris{background:#bdbdbd!important}
+@media print{
+  @page{size:letter;margin:0}
+  body.viendo-detalle-for021{background:#fff}
+  body.viendo-detalle-for021 .topbar,body.viendo-detalle-for021 .nav,
+  body.viendo-detalle-for021 #syncbar,body.viendo-detalle-for021 #test-banner,
+  body.viendo-detalle-for021 footer,body.viendo-detalle-for021 .no-print{display:none!important}
+  body.viendo-detalle-for021 main{max-width:none;margin:0;padding:0}
+  body.viendo-detalle-for021 section.view{display:none!important}
+  body.viendo-detalle-for021 #view-detalle-registro{display:block!important}
+  .for021-scroll{overflow:visible;padding:0}
+  .for021-page{width:8.5in;min-height:11in;margin:0;padding:.32in .45in .85in;box-shadow:none;
+    page-break-after:always;break-after:page;font-size:12.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .for021-page:last-child{page-break-after:auto;break-after:auto}
+  .for021-logo{width:1.65in}.for021-title{font-size:24pt}.for021-code{font-size:15pt}
+  .for021-meta{font-size:12pt;margin-top:.18in}.for021-main{grid-template-columns:5.55in 2.05in}
+  .for021-table{font-size:10.5pt}.for021-table th,.for021-table td{height:.19in;padding:1px 3px}
+  .for021-side{font-size:11pt;gap:.16in}.for021-obs{font-size:11pt}.for021-obs td{height:.24in}
+  .for021-footer{left:.45in;right:.45in;bottom:.28in;font-size:10.5pt}.for021-klantenn{width:1.7in}
+  .for021-check-table th{font-size:9.5pt;height:.48in}.for021-check-table td{height:.2in}
+}
