@@ -81,3 +81,16 @@ footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
 
 .temp-nt{display:flex!important;gap:6px;align-items:center;font-size:12px!important;font-weight:600;margin-top:6px!important}
 .temp-nt input{width:auto!important;padding:0!important}
+
+/* Preregistro: selectores de foto grandes y tocables en móvil.
+   El input file NO usa display:none (algunos navegadores/PWA no abren
+   cámara ni galería si está oculto así): queda transparente sobre su
+   etiqueta-botón, de modo que el toque llega directo al input en el
+   gesto del usuario. La etiqueta asociada (for=) es el botón visible. */
+.foto-acciones{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+@media(max-width:600px){.foto-acciones{grid-template-columns:1fr}}
+.foto-picker{position:relative}
+.foto-picker .foto-btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:64px;margin:0;padding:16px;font-size:18px;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none}
+.foto-picker .foto-input{position:absolute;inset:0;z-index:2;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px}
+.foto-picker .foto-input:focus-visible + .foto-btn{outline:3px solid var(--blue);outline-offset:2px}
+.foto-picker:active .foto-btn{filter:brightness(.94)}

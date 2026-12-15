@@ -25,6 +25,56 @@ function preMsg(txt, clase) {
   el.className = 'notice ' + (clase || 'info');
   el.classList.remove('hidden');
 }
+/* Foto elegida/tomada en Preregistro. Los inputs se abren de forma
+ * nativa: etiqueta-botón asociada con for= y el input file tocable
+ * encima (sin display:none, sin input.click() programático y sin
+ * preventDefault que pueda cancelar el gesto en móvil/PWA/espejo).
+ * Aquí solo se escucha change para guardar el blob y la vista previa. */
+const prePreviewUrls = { p1: null, p2: null };
+async function preElegirFoto(pagina, input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return; // canceló cámara/galería: se conserva lo que hubiera
+  const numero = pagina === 'p1' ? '1' : '2';
+  try {
+    const blob = (typeof compressImage === 'function')
+      ? await compressImage(file) : file;
+    if (!blob) throw new Error('no se pudo leer la imagen');
+    if (pagina === 'p1') preBlobP1 = blob; else preBlobP2 = blob;
+    const prev = $('pre-preview-' + pagina);
+    if (prev) {
+      if (prePreviewUrls[pagina]) URL.revokeObjectURL(prePreviewUrls[pagina]);
+      prePreviewUrls[pagina] = URL.createObjectURL(blob);
+      prev.src = prePreviewUrls[pagina];
+      prev.classList.remove('hidden');
+    }
+    const estado = $('pre-estado-' + pagina);
+    if (estado) {
+      estado.textContent = `Foto de la página ${numero} lista ✅ Toca Tomar foto o Elegir de galería para cambiarla.`;
+    }
+    if (preBlobP1 && preBlobP2) {
+      preMsg('Las dos páginas están listas ✅ Ya puedes enviarlas a Kara.');
+    } else {
+      preMsg(`Foto de la página ${numero} lista. Falta la página ${numero === '1' ? '2' : '1'}.`);
+    }
+  } catch (e) {
+    preMsg(`No se pudo cargar la foto de la página ${numero}. Inténtalo de nuevo con Tomar foto o Elegir de galería.`, 'error');
+  } finally {
+    // Limpiar para poder volver a elegir la misma foto si hace falta;
+    // el blob ya quedó guardado en preBlobP1/preBlobP2.
+    if (input) input.value = '';
+  }
+}
+function preConectarInputsFoto() {
+  [
+    ['p1', 'pre-foto-p1-camara'],
+    ['p1', 'pre-foto-p1-galeria'],
+    ['p2', 'pre-foto-p2-camara'],
+    ['p2', 'pre-foto-p2-galeria'],
+  ].forEach(([pagina, id]) => {
+    const input = $(id);
+    if (input) input.addEventListener('change', () => preElegirFoto(pagina, input));
+  });
+}
 function rdUltimo() {
   try { return JSON.parse(localStorage.getItem(RD_ULTIMO_KEY) || 'null'); } catch (e) { return null; }
 }
@@ -508,6 +558,7 @@ function rdSnapshot() {
 
 /* ---------- Arranque ---------- */
 (function initPreregistro() {
+  preConectarInputsFoto();
   const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: i.tandem ? `${ingenioKey(i)} (${i.molinos} molinos)` : ingenioKey(i) }));
   fillSelect($('pre-ingenio'), ingItems, 'Elige el ingenio');
   rdBuildChecklist();
