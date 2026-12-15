@@ -363,15 +363,15 @@ function buildTempGrid() {
   const ing = currentIngenio();
   const note = $('reg-temp-note');
   if (!ing) { note.textContent = 'Elige un ingenio para ver sus chumaceras.'; return; }
-  const n = tempMolinos(ing);
-  if (!n) { note.textContent = `En ${esc(ingenioKey(ing))} no se capturan temperaturas en la app (solo Pánuco, Ameca, San Nicolás y Tala).`; return; }
+  const n = ing.molinos || tempMolinos(ing);
+  if (!n) { note.textContent = 'Este ingenio no tiene molinos registrados.'; return; }
   note.textContent = `${n} molinos · 5 posiciones × Lado Libre / Lado Cople.`;
   for (let m = 1; m <= n; m++) {
     for (const pos of POSITIONS) {
       for (const side of ['Libre', 'Cople']) {
         const div = document.createElement('div');
         div.className = 'temp-cell';
-        div.innerHTML = `<label>M${m} · ${pos.label} · ${side}</label><input type="number" step="0.1" data-molino="${m}" data-pos="${pos.db}" data-side="${side}" placeholder="°C">`;
+        div.innerHTML = `<label>M${m} · ${pos.label} · ${side}</label><input type="number" step="0.1" data-molino="${m}" data-pos="${pos.db}" data-side="${side}" placeholder="°C" required>`;
         wrap.appendChild(div);
       }
     }
@@ -405,7 +405,12 @@ $('registrar-form').addEventListener('submit', async (e) => {
     mechanical_ok: !$('ck-mecanico').checked,
     consumption_day_kg: $('reg-consumo-dia').value ? Number($('reg-consumo-dia').value) : null,
     consumption_previous_day_kg: $('reg-consumo-ant').value ? Number($('reg-consumo-ant').value) : null,
-    notes: $('reg-notas').value.trim() || null,
+    notes: [$('reg-notas').value.trim(),
+      `Registro del día: coronas ciclos ${$('rd-coronas-ciclos').value || '—'}, trabajo ${$('rd-coronas-trabajo').value || '—'} min, descanso ${$('rd-coronas-descanso').value || '—'} min; ` +
+      `inventario tambos 46K ${$('rd-inv-46k').value || '—'}, NTX ${$('rd-inv-ntx').value || '—'}, 25000 ${$('rd-inv-25000').value || '—'}; ` +
+      `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
+      `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
+      `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`].filter(Boolean).join('\n'),
   };
   // If ingenio_id is null (schema not applied / no DB rows yet) the
   // row cannot be inserted in Supabase yet — it stays in the outbox

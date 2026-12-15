@@ -278,6 +278,8 @@ function aplicarAsignacion() {
   if (!id) return;
   const asig = ASIGNACIONES[id.correo];
   // Nombre del técnico visible y prellenado donde se captura.
+  const preTec = $('pre-tecnico');
+  if (preTec && !preTec.value) preTec.value = id.nombre;
   const regTec = $('reg-tecnico');
   if (regTec && !regTec.value) regTec.value = id.nombre;
   const chk = $('chk-tecnico');
@@ -289,7 +291,7 @@ function aplicarAsignacion() {
   }
   if (!asig) return;
   // Ingenio asignado prellenado en los módulos (puede cambiarlo).
-  ['reg-ingenio', 'cg-ingenio', 'fr-ingenio', 'tk-ingenio', 'an-ingenio', 'hist-ingenio', 'rep-ingenio'].forEach((selId) => {
+  ['reg-ingenio', 'pre-ingenio', 'cg-ingenio', 'fr-ingenio', 'tk-ingenio', 'an-ingenio', 'hist-ingenio', 'rep-ingenio'].forEach((selId) => {
     const sel = $(selId);
     if (!sel) return;
     const opt = [...sel.options].find((o) => asig.ingenios.some((n) => o.value.startsWith(n) || o.textContent.startsWith(n)));
