@@ -351,14 +351,22 @@ function guardarRegistrosLocales(rows) {
   try { localStorage.setItem(REG_LOCAL_KEY, JSON.stringify(rows.slice(0, 300))); return true; }
   catch (e) { return false; }
 }
+function snapshotRegistroDia(fecha, ingenio, tecnico) {
+  try {
+    const snaps = JSON.parse(localStorage.getItem('laapsa_registro_dia_v1') || '[]');
+    const lista = Array.isArray(snaps) ? snaps : [];
+    return lista.find((x) => x.fecha === fecha && x.ingenio === ingenio &&
+      (!tecnico || !x.tecnico || normTexto(x.tecnico) === normTexto(tecnico))) ||
+      lista.find((x) => x.fecha === fecha && x.ingenio === ingenio) || null;
+  } catch (e) { return null; }
+}
 function agregarRegistroLocal(capture, ingenioNombre) {
   const rows = registrosLocales().filter((r) => r.client_uuid !== capture.client_uuid);
   rows.unshift({
-    client_uuid: capture.client_uuid, capture_date: capture.capture_date,
-    ingenio: ingenioNombre || '', ingenio_id: capture.ingenio_id || null,
-    technician_name: capture.technician_name || '', farval_pump: capture.farval_pump || null,
-    consumption_day_kg: capture.consumption_day_kg ?? null,
+    ...capture,
+    ingenio: ingenioNombre || '',
     estado: testMode ? 'local' : 'pendiente', error: null,
+    snapshot: snapshotRegistroDia(capture.capture_date, ingenioNombre, capture.technician_name),
     guardadoAt: new Date().toISOString(),
   });
   return guardarRegistrosLocales(rows);
@@ -532,7 +540,9 @@ function repararIngenioId(item, items) {
 
 /* ---------- Navigation ---------- */
 function showView(name) {
-  document.querySelectorAll('#nav button[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  document.body.classList.toggle('viendo-detalle-for021', name === 'detalle-registro');
+  document.querySelectorAll('#nav button[data-view]').forEach((b) => b.classList.toggle('active',
+    b.dataset.view === name || (name === 'detalle-registro' && b.dataset.view === 'historial')));
   document.querySelectorAll('section.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + name));
   if (name === 'hoy') loadHoy();
   if (name === 'historial') loadHistorial();
@@ -830,7 +840,7 @@ async function loadHistorial() {
       client_uuid: null, capture_date: s.fecha || '', ingenio: s.ingenio || '',
       technician_name: s.tecnico || '', farval_pump: (s.campos || {})['reg-bomba'] || null,
       consumption_day_kg: (s.campos || {})['reg-consumo-dia'] ?? null,
-      estado: 'local', guardadoAt: s.guardadoAt || '',
+      snapshot: s, estado: 'local', guardadoAt: s.guardadoAt || '',
     }));
   } catch (e) { /* snapshot ilegible: sigue con lo demás */ }
   // 2) Cola offline pendiente.
@@ -848,7 +858,7 @@ async function loadHistorial() {
   else {
     try {
       let q = sb.from('captures')
-        .select('id,client_uuid,capture_date,ingenio_id,technician_name,farval_pump,consumption_day_kg,created_at')
+        .select('*')
         .order('capture_date', { ascending: false }).limit(200);
       if (filtroFecha) q = q.eq('capture_date', filtroFecha);
       const { data, error } = await q;
@@ -867,15 +877,353 @@ async function loadHistorial() {
   rows.sort((a, b) => String(b.capture_date).localeCompare(String(a.capture_date)) ||
     String(b.guardadoAt || '').localeCompare(String(a.guardadoAt || '')));
   const estadoTxt = { sincronizado: '✅ Sincronizado', pendiente: '⏳ Pendiente de subir', local: '📱 En este teléfono' };
+  historialRowsActuales = rows;
   list.innerHTML = (avisoRemoto ? `<p class="notice warn">${esc(avisoRemoto)}</p>` : '') + (rows.length
-    ? rows.map((c) => `<div class="list-item"><strong>${esc(c.capture_date)}</strong> · ${esc(c.ingenio || 'Ingenio —')} · ${esc(c.technician_name || '')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg · ${estadoTxt[c.estado] || esc(c.estado || '')}${c.error ? `<br><span class="muted small">Error al subir: ${esc(c.error)}</span>` : ''}</div>`).join('')
+    ? rows.map((c, idx) => `<div class="list-item hist-item"><button class="hist-main" type="button" data-hist-idx="${idx}" aria-label="Abrir formato FOR-021 del ${esc(c.capture_date)} en ${esc(c.ingenio || '')}"><strong>${esc(c.capture_date)}</strong> · ${esc(c.ingenio || 'Ingenio —')} · ${esc(c.technician_name || '')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg · ${estadoTxt[c.estado] || esc(c.estado || '')}<span class="hist-abrir">Abrir formato FOR-021 ›</span>${c.error ? `<br><span class="muted small">Error al subir: ${esc(c.error)}</span>` : ''}</button><button class="btn btn-yellow hist-descargar" type="button" data-hist-descargar="${idx}">Descargar registro</button></div>`).join('')
     : 'Sin registros para ese filtro. Al guardar un Registro del día aparece aquí de inmediato.');
+  list.querySelectorAll('[data-hist-idx]').forEach((btn) => btn.addEventListener('click', () => {
+    const registro = historialRowsActuales[Number(btn.dataset.histIdx)];
+    if (registro) abrirDetalleRegistro(registro);
+  }));
+  list.querySelectorAll('[data-hist-descargar]').forEach((btn) => btn.addEventListener('click', () => {
+    const registro = historialRowsActuales[Number(btn.dataset.histDescargar)];
+    if (registro) abrirDetalleRegistro(registro, true);
+  }));
 }
 $('hist-reload').addEventListener('click', loadHistorial);
 $('hist-ingenio').addEventListener('change', loadHistorial);
 $('hist-fecha').addEventListener('change', loadHistorial);
 const histSubir = $('hist-subir'); if (histSubir) histSubir.addEventListener('click', subirAhora);
 const rdSubir = $('rd-subir'); if (rdSubir) rdSubir.addEventListener('click', subirAhora);
+
+/* ---------- Detalle Historial: formato FOR-021 fiel al archivo ---------- */
+let historialRowsActuales = [];
+let detalleRegistroActual = null;
+const FOR021_CHECK = [
+  { key:'enfriamiento', label:'Presenta deficiencia el enfriamiento de la chumacera?' },
+  { key:'dosificador', label:'Presenta dificultad para moverse el pistón del dosificador?' },
+  { key:'jugo', label:'Presenta contaminación de jugo la chumacera?' },
+  { key:'fuga', label:'Presenta fuga de lubricante en líneas?' },
+  { key:'corona', label:'Presenta contaminación la corona?' },
+  { key:'mecanico', label:'Presenta un problema mecánico el equipo?' },
+];
+function for021Ingenio(nombre, id) {
+  const porNombre = INGENIOS.find((i) => normTexto(ingenioKey(i)) === normTexto(nombre));
+  if (porNombre) return porNombre;
+  if (id && ingeniosFromDb) {
+    const r = ingeniosFromDb.find((x) => x.id === id);
+    if (r) return INGENIOS.find((i) => normTexto(i.name) === normTexto(r.name) && (i.tandem || null) === (r.tandem || null)) ||
+      { name:r.name, tandem:r.tandem, molinos:r.molinos || 5 };
+  }
+  return { name:nombre || 'Ingenio', tandem:null, molinos:5 };
+}
+function for021Fecha(fecha) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(fecha || ''));
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(fecha || '');
+}
+function for021NombreArchivo(d) {
+  const limpio = String(d.ingenioNombre || 'ingenio').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+  return `FOR-021.${d.molinos}-${limpio}-${d.fecha || 'sin-fecha'}.pdf`;
+}
+function for021ParseNotes(notes) {
+  const txt = String(notes || '');
+  const out = { observaciones:'', checklist:{}, tempsNT:{}, campos:{} };
+  const lineas = txt.split(/\n/).map((x) => x.trim()).filter(Boolean);
+  out.observaciones = lineas.filter((l) => !/^Registro del día:|^Checklist página 2|^Temperaturas no tomadas|^No viene\/no revisado:/i.test(l)).join('\n');
+  const inv = /inventario tambos 46K\s*([^,;]+),\s*NTX\s*([^,;]+),\s*25000\s*([^;]+)/i.exec(txt);
+  if (inv) { out.campos['rd-inv-46k']=inv[1].trim(); out.campos['rd-inv-ntx']=inv[2].trim(); out.campos['rd-inv-25000']=inv[3].trim(); }
+  const med = /medidas \((cm|pulgadas)\) trasvase\s*([^,;]+),\s*coronas\s*([^,;]+),\s*Farval 1\s*([^,;]+),\s*Farval 2\s*([^;]+)/i.exec(txt);
+  if (med) { out.campos['rd-unidad']=med[1]; out.campos['rd-med-trasvase']=med[2].trim(); out.campos['rd-med-coronas']=med[3].trim(); out.campos['rd-med-farval1']=med[4].trim(); out.campos['rd-med-farval2']=med[5].trim(); }
+  const calc = /consumo calculado\s*([0-9]+(?:[.,][0-9]+)?)/i.exec(txt);
+  if (calc) out.campos['rd-consumo-calc']=calc[1];
+  const cor = /coronas por (tiempo|ciclos).*?(?:ciclos\s*([^,;]+),)?\s*trabajo\s*([^,;]+),\s*descanso\/paro\s*([^;]+)/i.exec(txt);
+  if (cor) {
+    out.campos['rd-coronas-modo']=cor[1].toLowerCase();
+    if (cor[2]) out.campos['rd-coronas-ciclos']=cor[2].trim();
+    out.campos['rd-coronas-trabajo']=cor[3].trim().replace(/\s*min.*$/i,'');
+    out.campos['rd-coronas-descanso']=cor[4].trim().replace(/\s*min.*$/i,'');
+  }
+  const posPorTexto = (t) => POSITIONS.find((p) => normTexto(p.db) === normTexto(t) || normTexto(p.label) === normTexto(t));
+  const itemPorTexto = (t) => {
+    const n = normTexto(t);
+    if (n.includes('enfriamiento')) return 'enfriamiento';
+    if (n.includes('dosificador') || n.includes('piston')) return 'dosificador';
+    if (n.includes('jugo')) return 'jugo';
+    if (n.includes('fuga')) return 'fuga';
+    if (n.includes('corona')) return 'corona';
+    if (n.includes('mecanico')) return 'mecanico';
+    return null;
+  };
+  const aplicarLista = (lista, valor) => String(lista || '').split(';').forEach((parte) => {
+    const m = /M\s*(\d+)\s+([^:]+):\s*(.+)/i.exec(parte.trim());
+    if (!m) return;
+    const pos = posPorTexto(m[2]); const item = itemPorTexto(m[3]);
+    if (pos && item) out.checklist[`${m[1]}|${pos.db}|${item}`]=valor;
+  });
+  const si = /Checklist página 2 con SI:\s*([^\n.]+(?:\.[^\n]*)?)/i.exec(txt);
+  if (si && !/sin SI/i.test(si[0])) aplicarLista(si[1].replace(/\.\s*No viene.*$/i,''), 'SI');
+  const nv = /No viene\/no revisado:\s*([^\n]+)/i.exec(txt);
+  if (nv) aplicarLista(nv[1].replace(/\.$/,''), 'NV');
+  if (/Checklist página 2:/i.test(txt)) out.checklistConocido = true;
+  const nt = /Temperaturas no tomadas[^:]*:\s*([^\n]+)/i.exec(txt);
+  if (nt) nt[1].split(';').forEach((parte) => {
+    const m = /M\s*(\d+)\s+(.+?)\s+(Libre|Cople)\.?$/i.exec(parte.trim());
+    if (!m) return;
+    const pos = posPorTexto(m[2]);
+    if (pos) out.tempsNT[`${m[1]}|${pos.db}|${m[3]}`]='NT';
+  });
+  return out;
+}
+async function for021DatosRegistro(registro) {
+  const ing = for021Ingenio(registro.ingenio, registro.ingenio_id);
+  const ingenioNombre = ingenioKey(ing);
+  const fecha = registro.capture_date || (registro.snapshot && registro.snapshot.fecha) || '';
+  const tecnico = registro.technician_name || (registro.snapshot && registro.snapshot.tecnico) || '';
+  let capture = { ...registro };
+  let snapshot = registro.snapshot || snapshotRegistroDia(fecha, ingenioNombre, tecnico);
+  let temps = {};
+  let checklist = {};
+  let campos = {};
+  const aplicarDatos = (datos) => {
+    if (!datos || typeof datos !== 'object') return;
+    const c = datos.campos && typeof datos.campos === 'object' ? datos.campos : datos;
+    Object.entries(c || {}).forEach(([k,v]) => {
+      if (k !== 'temps' && k !== 'checklist' && v !== null && v !== undefined && v !== '') campos[k]=v;
+    });
+    if (datos.temps) temps = { ...temps, ...datos.temps };
+    if (c && c.temps) temps = { ...temps, ...c.temps };
+    if (datos.checklist) checklist = { ...checklist, ...datos.checklist };
+    if (c && c.checklist) checklist = { ...checklist, ...c.checklist };
+  };
+  // Cola local: captura y temperaturas aún sin subir.
+  try {
+    const caps = await localRows('captures');
+    const capLocal = caps.map((i) => i.payload).find((c) =>
+      (registro.client_uuid && c.client_uuid === registro.client_uuid) ||
+      (c.capture_date === fecha && normTexto(c.technician_name) === normTexto(tecnico)));
+    if (capLocal) capture = { ...capLocal, ...capture, notes:capture.notes || capLocal.notes };
+    (await localRows('temperature_readings')).map((i) => i.payload)
+      .filter((t) => t.capture_date === fecha &&
+        (!registro.ingenio_id || !t.ingenio_id || t.ingenio_id === registro.ingenio_id))
+      .forEach((t) => { temps[`${t.molino}|${t.position}|${t.side}`]=t.temperature_c; });
+  } catch (e) { /* sigue con snapshot/remoto */ }
+  if (snapshot) aplicarDatos(snapshot);
+  // Supabase: captura completa, temperaturas y revisión de Kara como respaldo.
+  if (!testMode && currentUser && navigator.onLine) {
+    try {
+      let q = sb.from('captures').select('*').eq('capture_date', fecha);
+      if (registro.client_uuid) q = q.eq('client_uuid', registro.client_uuid);
+      else if (registro.ingenio_id) q = q.eq('ingenio_id', registro.ingenio_id);
+      const { data } = await q.limit(1);
+      if (data && data[0]) capture = { ...capture, ...data[0] };
+    } catch (e) { /* local basta */ }
+    try {
+      let q = sb.from('temperature_readings').select('*').eq('capture_date', fecha);
+      if (capture.ingenio_id || registro.ingenio_id) q = q.eq('ingenio_id', capture.ingenio_id || registro.ingenio_id);
+      const { data } = await q.limit(500);
+      (data || []).forEach((t) => { temps[`${t.molino}|${t.position}|${t.side}`]=t.temperature_c; });
+    } catch (e) { /* local basta */ }
+    try {
+      const { data } = await sb.from('report_reviews').select('datos,ingenio,fecha,tecnico')
+        .eq('fecha', fecha).order('created_at', { ascending:false }).limit(20);
+      const rev = (data || []).find((r) => r.datos &&
+        normTexto(r.ingenio).includes(normTexto(ing.name)) &&
+        (!ing.tandem || normTexto(r.ingenio).includes('tandem ' + ing.tandem.toLowerCase())));
+      if (rev) aplicarDatos(rev.datos);
+    } catch (e) { /* sin revisión remota */ }
+  }
+  const notas = for021ParseNotes(capture.notes);
+  campos = { ...notas.campos, ...campos };
+  temps = { ...notas.tempsNT, ...temps };
+  if (notas.checklistConocido) {
+    for (let m=1;m<=ing.molinos;m++) POSITIONS.forEach((p) => FOR021_CHECK.forEach((it) => {
+      const k=`${m}|${p.db}|${it.key}`; if (!checklist[k]) checklist[k]='NO';
+    }));
+  }
+  checklist = { ...notas.checklist, ...checklist };
+  return { registro, capture, snapshot, campos, temps, checklist, notas,
+    ingenio:ing, ingenioNombre, molinos:ing.molinos, fecha, tecnico };
+}
+function for021Val(d, ids, fallback) {
+  for (const id of ids) {
+    const v = d.campos[id];
+    if (v !== null && v !== undefined && v !== '' && v !== '—') return v;
+  }
+  return fallback ?? '';
+}
+function for021Tiempo(v) {
+  if (v === null || v === undefined || v === '') return '';
+  return typeof tiempoParaMostrar === 'function' ? tiempoParaMostrar(v) : v;
+}
+function for021Header(d, pagina) {
+  return `<div class="for021-head">
+    <img class="for021-logo" src="icons/laapsa-logo.png" alt="LAAPSA">
+    <div class="for021-title">Rutina de Inspección en Molienda</div>
+    <div class="for021-code">FOR-021.${d.molinos}</div>
+  </div><div class="for021-page-num">${pagina}</div>`;
+}
+function for021Footer() {
+  return `<div class="for021-footer">
+    <div>Cuarta No. 333, Col. La Aurora. C.P. 25298 Saltillo, Coah. Tel(844)4320898<br>
+    Fax (844)432-0078 Cel. (33)3105-1716, (284)1009682&nbsp;&nbsp; <span class="for021-link">Kevin.garcia@laapsa.com.mx</span><br>
+    <span class="for021-link">laapsa@laapsa.com.ar</span></div>
+    <img class="for021-klantenn" src="icons/klantenn-logo.png" alt="kläntenn">
+  </div>`;
+}
+function for021Observaciones(texto) {
+  const lineas = String(texto || '').split(/\n/).filter(Boolean);
+  let filas = '';
+  for (let i=0;i<6;i++) filas += `<tr><td>${i===0 ? 'Observaciones: ' : ''}${esc(lineas[i] || (i===0 ? lineas.join(' ') : ''))}</td></tr>`;
+  // Si todo cabe en una línea lógica, no repetirlo en las demás.
+  if (lineas.length <= 1) filas = `<tr><td>Observaciones: ${esc(lineas[0] || '')}</td></tr>` + '<tr><td></td></tr>'.repeat(5);
+  return `<table class="for021-obs"><tbody>${filas}</tbody></table>`;
+}
+function for021Render(d) {
+  const c = d.capture || {};
+  const bomba = for021Val(d, ['reg-bomba'], c.farval_pump || '');
+  const esBomba2 = /(?:bomba\s*2|farval\s*2)/i.test(String(bomba));
+  const ciclosCh = for021Val(d, ['reg-ciclos'], c.work_cycles || '');
+  const trabajoCh = for021Tiempo(for021Val(d, ['reg-trabajo'], c.work_minutes));
+  const paroCh = for021Tiempo(for021Val(d, ['reg-descanso'], c.rest_minutes));
+  const modoCor = for021Val(d, ['rd-coronas-modo'], '');
+  const ciclosCor = modoCor === 'tiempo' ? 'Por tiempo' : for021Val(d, ['rd-coronas-ciclos'], '');
+  const trabajoCor = for021Tiempo(for021Val(d, ['rd-coronas-trabajo'], ''));
+  const paroCor = for021Tiempo(for021Val(d, ['rd-coronas-descanso'], ''));
+  const unidad = for021Val(d, ['rd-unidad'], 'cm');
+  const medida = (id) => {
+    const v = for021Val(d, [id], '');
+    return v === '' ? '' : `${v} ${unidad === 'pulgadas' ? 'PULG.' : 'CM.'}`;
+  };
+  const kg = (ids) => { const v=for021Val(d,ids,''); return v===''?'':`${v} KG.`; };
+  const consumoCh = for021Val(d, ['reg-consumo-dia'], c.consumption_day_kg ?? '');
+  const consumoCor = for021Val(d, ['rd-consumo-coronas','reg-consumo-coronas','rd-consumo-calc'], '');
+  const obs1 = for021Val(d, ['reg-notas','observaciones'], d.notas.observaciones || '');
+  const obs2 = for021Val(d, ['reg-notas-p2','observaciones-p2','rd-observaciones-p2'], obs1);
+  const dato = (v) => `<span class="for021-dato">${esc(v ?? '')}</span>`;
+  const bloqueCh = (n) => {
+    const activo = esBomba2 ? n===2 : n===1;
+    return `<div><strong>CICLOS CHUMACERAS ${n}:</strong> ${dato(activo?ciclosCh:'')}<br>
+      TIEMPO DE PARO: ${dato(activo?paroCh:'')}<br>
+      TIEMPO DE TRABAJO: ${dato(activo?trabajoCh:'')}<br>
+      EN OPERACIÓN: SI ${activo?'☑':'☐'}&nbsp; NO ☐</div>`;
+  };
+  let filasTemp = '';
+  for (let m=1;m<=d.molinos;m++) {
+    POSITIONS.forEach((p,idx) => {
+      const libre = d.temps[`${m}|${p.db}|Libre`];
+      const cople = d.temps[`${m}|${p.db}|Cople`];
+      filasTemp += `<tr>${idx===0?`<td class="for021-molino" rowspan="5">${m}</td>`:''}
+        <td class="for021-pos">${p.label}:</td><td></td><td></td>
+        <td class="for021-temp">${esc(libre ?? '')}</td><td class="for021-temp">${esc(cople ?? '')}</td>
+        <td></td><td></td><td></td><td></td></tr>`;
+    });
+  }
+  const pagina1 = `<section class="for021-page">
+    ${for021Header(d,1)}
+    <div class="for021-meta">
+      <div>INGENIO: ${dato(d.ingenioNombre)}</div><div>DEPARTAMENTO: ${dato(for021Val(d,['reg-departamento','departamento'],'Molinos'))}</div>
+      <div>FECHA: ${dato(for021Fecha(d.fecha))}</div><div>ELABORO: ${dato(d.tecnico)}</div>
+    </div>
+    <div class="for021-main">
+      <table class="for021-table for021-temp-table"><thead>
+        <tr><th class="for021-vertical">M<br>O<br>L<br>No.</th><th>Chumacera:</th><th colspan="2">Agua<br>auxiliar</th>
+        <th colspan="2">Fecha: ${esc(for021Fecha(d.fecha))}<br>Hora: ${esc(for021Val(d,['reg-hora','hora'],''))}<br>T. Ambiente: ${esc(for021Val(d,['reg-temp-ambiente','temp-ambiente'],''))}</th>
+        <th colspan="2">Fecha:<br>Hora:<br>T. Ambiente:</th><th colspan="2">Fecha:<br>Hora:<br>T. Ambiente:</th></tr>
+        <tr><th></th><th></th><th>LL</th><th>LC</th><th>Lado<br>Libre</th><th>Lado<br>Motriz</th><th>Lado<br>Libre</th><th>Lado<br>Motriz</th><th>Lado<br>Libre</th><th>Lado<br>Motriz</th></tr>
+      </thead><tbody>${filasTemp}</tbody></table>
+      <aside class="for021-side">
+        ${bloqueCh(1)}${bloqueCh(2)}
+        <div><strong>CICLOS CORONAS:</strong> ${dato(ciclosCor)}<br>
+          TIEMPO DE PARO: ${dato(paroCor)}<br>TIEMPO DE TRABAJO: ${dato(trabajoCor)}</div>
+        <div>Día de zafra: ${dato(for021Val(d,['reg-dia-zafra','dia-zafra'],''))} TCH: ${dato(for021Val(d,['reg-tch','tch'],''))}<br>
+          Caña molida: ${dato(for021Val(d,['reg-cana-molida','cana-molida'],''))}</div>
+        <div><strong>INVENTARIO:</strong><br>
+          ALMACEN: ${dato(for021Val(d,['rd-inv-46k'],''))} TAMBOS 46K<br>
+          ALMACEN: ${dato(for021Val(d,['rd-inv-ntx'],''))} TAMBOS NTX<br>
+          ALMACEN: ${dato(for021Val(d,['rd-inv-25000'],''))} TAMBOS 25000</div>
+        <div>TRASVASE: ${dato(kg(['rd-med-trasvase-kg','trasvase-kg']))} ${dato(medida('rd-med-trasvase'))}<br>
+          CORONAS: ${dato(kg(['rd-med-coronas-kg','coronas-kg']))} ${dato(medida('rd-med-coronas'))}<br>
+          FARVAL 1: ${dato(kg(['rd-med-farval1-kg','farval1-kg']))} ${dato(medida('rd-med-farval1'))}<br>
+          FARVAL 2: ${dato(kg(['rd-med-farval2-kg','farval2-kg']))} ${dato(medida('rd-med-farval2'))}</div>
+        <div><strong>CONSUMO DEL DIA:</strong><br>Chumaceras: ${dato(consumoCh)}<br>Coronas: ${dato(consumoCor)}</div>
+        <div class="for021-extra">Bomba en servicio: ${dato(bomba)}<br>Presión: ${dato(for021Val(d,['reg-presion'],c.pressure ?? ''))}</div>
+      </aside>
+    </div>
+    ${for021Observaciones(obs1)}
+    ${for021Footer()}
+  </section>`;
+  let filasCheck = '';
+  for (let m=1;m<=d.molinos;m++) {
+    POSITIONS.forEach((p,idx) => {
+      const celdas = FOR021_CHECK.map((it) => {
+        const v = d.checklist[`${m}|${p.db}|${it.key}`] || '';
+        const gris = p.db === 'Donelly' && (it.key === 'enfriamiento' || it.key === 'corona');
+        return `<td class="${gris?'for021-gris':''}">${v==='SI'?'✓':(v==='NV'?'NV':'')}</td><td class="${gris?'for021-gris':''}">${v==='NO'?'✓':''}</td>`;
+      }).join('');
+      filasCheck += `<tr>${idx===0?`<td class="for021-molino" rowspan="5">${m}</td>`:''}<td class="for021-pos">${p.label}:</td>${celdas}</tr>`;
+    });
+  }
+  const pagina2 = `<section class="for021-page">
+    ${for021Header(d,2)}
+    <div class="for021-recibio">RECIBIÓ <span class="for021-linea"></span> <span class="for021-linea corta"></span></div>
+    <p class="for021-instruccion">Marca con una <strong>✔</strong> la casilla si trabaja correctamente, si hay alguna anomalía colocar “LL” o “LC” y explique en observaciones.</p>
+    <table class="for021-table for021-check-table"><thead>
+      <tr><th class="for021-vertical" rowspan="2">M<br>O<br>L<br>No.</th><th rowspan="2">Equipo:</th>
+      ${FOR021_CHECK.map((it) => `<th colspan="2">${it.label}</th>`).join('')}</tr>
+      <tr>${FOR021_CHECK.map(() => '<th>SI</th><th>NO</th>').join('')}</tr>
+    </thead><tbody>${filasCheck}</tbody></table>
+    ${for021Observaciones(obs2)}
+    ${for021Footer()}
+  </section>`;
+  return pagina1 + pagina2;
+}
+async function abrirDetalleRegistro(registro, descargar) {
+  showView('detalle-registro');
+  const wrap = $('detalle-for021');
+  const msg = $('detalle-msg');
+  if (wrap) wrap.textContent = 'Cargando formato FOR-021…';
+  if (msg) msg.textContent = '';
+  try {
+    const d = await for021DatosRegistro(registro);
+    detalleRegistroActual = d;
+    if (wrap) wrap.innerHTML = for021Render(d);
+    document.title = for021NombreArchivo(d).replace(/\.pdf$/i,'');
+    if (msg) msg.textContent = `${d.ingenioNombre} · ${for021Fecha(d.fecha)} · FOR-021.${d.molinos} (${d.molinos} molinos)`;
+    window.scrollTo({ top:0, behavior:'smooth' });
+    if (descargar) setTimeout(descargarDetalleRegistro, 350);
+  } catch (e) {
+    if (wrap) wrap.innerHTML = `<p class="notice error">No se pudo abrir el formato: ${esc(e.message || e)}</p>`;
+  }
+}
+function descargarDetalleRegistro() {
+  if (!detalleRegistroActual) return;
+  const anterior = document.title;
+  document.title = for021NombreArchivo(detalleRegistroActual).replace(/\.pdf$/i,'');
+  const msg = $('detalle-msg');
+  if (msg) msg.textContent = `Elige “Guardar como PDF”. Nombre sugerido: ${for021NombreArchivo(detalleRegistroActual)}`;
+  window.print();
+  setTimeout(() => { document.title = anterior; }, 1000);
+}
+const detalleVolver = $('detalle-volver');
+if (detalleVolver) detalleVolver.addEventListener('click', () => showView('historial'));
+const detalleImprimir = $('detalle-imprimir');
+if (detalleImprimir) detalleImprimir.addEventListener('click', descargarDetalleRegistro);
+const detalleDescargar = $('detalle-descargar');
+if (detalleDescargar) detalleDescargar.addEventListener('click', descargarDetalleRegistro);
+const detalleCompartir = $('detalle-compartir');
+if (detalleCompartir) detalleCompartir.addEventListener('click', async () => {
+  if (!detalleRegistroActual) return;
+  const d = detalleRegistroActual;
+  const texto = `Rutina FOR-021.${d.molinos} · ${d.ingenioNombre} · ${for021Fecha(d.fecha)} · ${d.tecnico}`;
+  try {
+    if (navigator.share) await navigator.share({ title:texto, text:texto, url:location.href });
+    else if (navigator.clipboard) {
+      await navigator.clipboard.writeText(texto);
+      $('detalle-msg').textContent = 'Datos del registro copiados. Para enviar el PDF usa Descargar registro.';
+    } else descargarDetalleRegistro();
+  } catch (e) { /* canceló compartir */ }
+});
 
 /* ---------- Realtime (refresh signal only; sync is the outbox) ---------- */
 let realtimeOn = false;

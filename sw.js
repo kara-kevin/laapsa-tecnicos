@@ -10,20 +10,22 @@
  * abrir; sin red se usa la copia guardada. Al instalar, skipWaiting
  * + clients.claim y limpieza de cachés viejas.
  */
-const CACHE_NAME = 'laapsa-servicio-tecnico-v19';
+const CACHE_NAME = 'laapsa-servicio-tecnico-v20';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=19',
-  './app.js?v=19',
-  './usuarios.js?v=19',
-  './modulos.js?v=19',
-  './preregistro.js?v=19',
-  './config.js?v=19',
+  './styles.css?v=20',
+  './app.js?v=20',
+  './usuarios.js?v=20',
+  './modulos.js?v=20',
+  './preregistro.js?v=20',
+  './config.js?v=20',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/icon-maskable-512.png'
+  './icons/icon-maskable-512.png',
+  './icons/laapsa-logo.png',
+  './icons/klantenn-logo.png'
 ];
 
 self.addEventListener('install', (event) => {
