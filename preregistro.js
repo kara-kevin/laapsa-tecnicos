@@ -97,6 +97,126 @@ function rdPoner(id, valor, origen) {
   return true;
 }
 
+/* ---------- Coronas: por ciclos o por tiempo ---------- */
+/* Hay sistemas sin válvulas dosificadoras: la bomba trabaja por
+ * tiempo y el gasto se regula con válvulas de aguja (Kevin,
+ * 15/12/2026). En ese modo no se piden ciclos, solo trabajo y
+ * descanso/paro; en modo ciclos se piden ciclos y tiempos. */
+function rdModoCoronas() {
+  const el = $('rd-coronas-modo');
+  return el ? el.value : '';
+}
+function rdActualizarModoCoronas() {
+  const modo = rdModoCoronas();
+  const porCiclos = modo === 'ciclos';
+  const wrap = $('rd-coronas-ciclos-wrap');
+  const ciclos = $('rd-coronas-ciclos');
+  const nota = $('rd-coronas-modo-nota');
+  if (wrap) wrap.classList.toggle('hidden', !porCiclos);
+  if (ciclos) {
+    ciclos.required = porCiclos;
+    ciclos.disabled = !porCiclos;
+    if (!porCiclos) ciclos.classList.remove('campo-falta');
+  }
+  if (nota) {
+    nota.textContent = modo === 'tiempo'
+      ? 'Sin válvulas dosificadoras: solo se piden trabajo y descanso/paro; el bombeo se regula con las válvulas de aguja.'
+      : porCiclos
+        ? 'Con válvulas dosificadoras: indica los ciclos de trabajo y los tiempos de trabajo y descanso/paro.'
+        : 'Elige el modo: por ciclos se piden los ciclos y los tiempos; por tiempo solo trabajo y descanso/paro.';
+  }
+  return modo;
+}
+/* "1:20" en un reporte es tiempo de bombeo (1 min 20 s), no ciclos. */
+function rdParseTiempoMinutos(valor) {
+  if (typeof valor === 'number' && isFinite(valor)) return valor;
+  const txt = String(valor ?? '').trim();
+  const reloj = /^(\d+):([0-5]?\d)(?::([0-5]?\d))?$/.exec(txt);
+  if (reloj) {
+    const minutos = reloj[3] !== undefined
+      ? Number(reloj[1]) * 60 + Number(reloj[2]) + Number(reloj[3]) / 60
+      : Number(reloj[1]) + Number(reloj[2]) / 60;
+    return Math.round(minutos * 100) / 100;
+  }
+  const conUnidad = /^(\d+(?:[.,]\d+)?)\s*(?:min(?:utos?)?)?\s*(?:(\d+(?:[.,]\d+)?)\s*(?:s|seg(?:undos?)?))?$/i.exec(txt);
+  if (conUnidad && /(min|seg|\bs\b)/i.test(txt)) {
+    const minutos = Number(conUnidad[1].replace(',', '.')) +
+      (conUnidad[2] ? Number(conUnidad[2].replace(',', '.')) / 60 : 0);
+    return Math.round(minutos * 100) / 100;
+  }
+  return null;
+}
+function rdNormalizarModoCoronas(valor) {
+  const txt = (typeof rrNorm === 'function') ? rrNorm(valor) : String(valor || '').toLowerCase();
+  if (!txt) return '';
+  if (txt.includes('tiempo') || txt.includes('aguja') || txt.includes('sin dosificadora')) return 'tiempo';
+  if (txt.includes('ciclo') || txt.includes('dosificadora')) return 'ciclos';
+  return '';
+}
+function rdNormalizarCiclosCoronas(valor) {
+  const txt = String(valor ?? '').trim().toLowerCase().replace(',', '.');
+  if (['1/2 ciclo', '1/2', '0.5', 'medio ciclo'].includes(txt)) return '1/2 ciclo';
+  if (['1 ciclo', '1'].includes(txt)) return '1 ciclo';
+  if (['1 1/2 ciclos', '1 1/2', '1.5'].includes(txt)) return '1 1/2 ciclos';
+  if (['2 ciclos', '2'].includes(txt)) return '2 ciclos';
+  return '';
+}
+/* Prepara datos de Kara (o snapshot viejo) para el formulario v14:
+ * - ignora cualquier "consumo del día anterior" viejo, sin romper;
+ * - si coronas trae un tiempo tipo "1:20", el modo es por tiempo y
+ *   ese valor pasa a trabajo si trabajo viene vacío;
+ * - si trae ciclos válidos (1/2, 1, 1 1/2, 2), el modo es por ciclos;
+ * - respeta un modo explícito de Kara cuando viene en los datos. */
+function rdPrepararDatosRegistro(camposOriginal, datos) {
+  const campos = { ...(camposOriginal || {}) };
+  Object.keys(campos).forEach((cid) => {
+    if (/consumo.*anterior|consumo-ant|previous.*consumption|consumption_previous/i.test(cid)) {
+      delete campos[cid];
+    }
+  });
+  const explicito = rdNormalizarModoCoronas(
+    campos['rd-coronas-modo'] || campos['coronas-modo'] ||
+    (datos && (datos.coronas_modo || datos.modo_coronas || datos['rd-coronas-modo'])));
+  delete campos['coronas-modo'];
+
+  const tiempoEnTiempos = ['rd-coronas-trabajo', 'rd-coronas-descanso']
+    .some((cid) => typeof campos[cid] === 'string' && campos[cid].includes(':'));
+  ['rd-coronas-trabajo', 'rd-coronas-descanso'].forEach((cid) => {
+    const minutos = rdParseTiempoMinutos(campos[cid]);
+    if (minutos !== null && typeof campos[cid] === 'string' && campos[cid].includes(':')) {
+      campos[cid] = minutos;
+    }
+  });
+
+  const crudoCiclos = campos['rd-coronas-ciclos'];
+  const tiempoEnCiclos = rdParseTiempoMinutos(crudoCiclos);
+  const esTiempoEnCiclos = typeof crudoCiclos === 'string' &&
+    (crudoCiclos.includes(':') || /(min|seg|tiempo|aguja)/i.test(crudoCiclos));
+  const ciclosValidos = rdNormalizarCiclosCoronas(crudoCiclos);
+  let modo = explicito || (tiempoEnTiempos ? 'tiempo' : '');
+
+  if (esTiempoEnCiclos && tiempoEnCiclos !== null) {
+    modo = 'tiempo';
+    if (campos['rd-coronas-trabajo'] === undefined || campos['rd-coronas-trabajo'] === null ||
+        campos['rd-coronas-trabajo'] === '') {
+      campos['rd-coronas-trabajo'] = tiempoEnCiclos;
+    }
+    delete campos['rd-coronas-ciclos'];
+  } else if (ciclosValidos && explicito !== 'tiempo') {
+    modo = 'ciclos';
+    campos['rd-coronas-ciclos'] = ciclosValidos;
+  } else if (modo === 'tiempo') {
+    delete campos['rd-coronas-ciclos'];
+  } else if (crudoCiclos !== undefined && crudoCiclos !== null && crudoCiclos !== '') {
+    // Valor no reconocido: no se mete a la fuerza en el selector; el
+    // modo queda en rojo para que el técnico lo elija/corrija.
+    delete campos['rd-coronas-ciclos'];
+  }
+  if (modo) campos['rd-coronas-modo'] = modo;
+  else delete campos['rd-coronas-modo'];
+  return campos;
+}
+
 
 /* ---------- Checklist página 2 (SI/NO por molino/posición) ---------- */
 const RD_CHECK_ITEMS = [
@@ -189,7 +309,9 @@ function rdChecklistResumen() {
 function rdCampos() {
   const form = $('registrar-form');
   if (!form) return [];
-  return [...form.querySelectorAll('[required]')];
+  // Los ciclos de coronas solo cuentan en modo ciclos: en modo tiempo
+  // el selector queda deshabilitado y fuera de la validación/rojos.
+  return [...form.querySelectorAll('[required]')].filter((el) => !el.disabled);
 }
 function rdTempNoTomada(inp) {
   const chk = inp.closest('.temp-cell')?.querySelector('.temp-no-tomada');
@@ -251,7 +373,9 @@ function rdPrefillBase() {
   // Último registro guardado del mismo ingenio (valores de referencia).
   const ult = rdUltimo();
   if (ult && ult.ingenio === $('reg-ingenio').value && ult.campos) {
-    Object.entries(ult.campos).forEach(([cid, valor]) => {
+    // Snapshot viejo: se ignora consumo del día anterior y se deduce
+    // el modo de coronas si aún no existía el selector.
+    Object.entries(rdPrepararDatosRegistro(ult.campos)).forEach(([cid, valor]) => {
       if (cid === 'reg-fecha') return;
       const el = $(cid);
       if (el && !el.value) rdPoner(cid, valor, 'ultima');
@@ -291,6 +415,7 @@ function rdPrefillBase() {
       }
     }
   } catch (e) { /* sin historial guiado: se llena a mano */ }
+  rdActualizarModoCoronas();
   rdValidar();
 }
 
@@ -354,7 +479,8 @@ function rrMsg(txt, clase) {
  * Acepta plano o anidado {campos:{...}, temps:{...}}. */
 function rdAplicarKara(datos) {
   if (!datos || typeof datos !== 'object') return 0;
-  const campos = (datos.campos && typeof datos.campos === 'object') ? datos.campos : datos;
+  const camposCrudos = (datos.campos && typeof datos.campos === 'object') ? datos.campos : datos;
+  const campos = rdPrepararDatosRegistro(camposCrudos, datos);
   const temps = (datos.temps && typeof datos.temps === 'object') ? datos.temps : (campos.temps || {});
   let puestos = 0;
   // Ingenio y tándem primero: reconstruyen temperaturas y checklist con
@@ -403,6 +529,7 @@ function rdAplicarKara(datos) {
       }
     });
   }
+  rdActualizarModoCoronas();
   rdValidar();
   return puestos;
 }
@@ -604,7 +731,10 @@ async function preGuardarYPasar() {
 function rdSnapshot() {
   const campos = {};
   $('registrar-form').querySelectorAll('input,select,textarea').forEach((el) => {
-    if (el.id && el.type !== 'checkbox') campos[el.id] = el.value;
+    if (!el.id || el.type === 'checkbox') return;
+    // En modo tiempo no se arrastra un valor viejo de ciclos.
+    if (el.id === 'rd-coronas-ciclos' && rdModoCoronas() !== 'ciclos') return;
+    campos[el.id] = el.value;
   });
   const temps = {};
   document.querySelectorAll('#reg-temps input[type="number"]').forEach((inp) => {
@@ -652,6 +782,7 @@ function rdSnapshot() {
     rdValidar();
   });
   form.addEventListener('change', (e) => {
+    if (e.target.id === 'rd-coronas-modo') rdActualizarModoCoronas();
     if (e.target.classList && e.target.classList.contains('temp-no-tomada')) {
       const inp = e.target.closest('.temp-cell')?.querySelector('input[type="number"]');
       if (inp) { inp.disabled = e.target.checked; if (e.target.checked) inp.value = ''; }
@@ -680,6 +811,7 @@ function rdSnapshot() {
   // Tras guardar (app.js resetea el formulario): revalidar y confirmar en simple.
   document.querySelectorAll('#nav button[data-view]').forEach((b) =>
     b.addEventListener('click', () => setTimeout(() => {
+      rdActualizarModoCoronas();
       rdValidar();
       if (b.dataset.view === 'registro-dia') rrIniciarConsultaAutomatica();
       else rrDetenerConsulta();
@@ -703,5 +835,6 @@ function rdSnapshot() {
   })
     .observe($('sync-msg'), { childList: true, characterData: true, subtree: true });
 
+  rdActualizarModoCoronas();
   rdValidar();
 })();

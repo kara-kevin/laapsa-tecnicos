@@ -442,6 +442,12 @@ $('registrar-form').addEventListener('submit', async (e) => {
   if (!ing) { showErr('Elige un ingenio.'); return; }
   const ingenioId = ingenioIdByKey(ingenioKey(ing));
   const clientUuid = uuid();
+  const coronasModo = $('rd-coronas-modo').value;
+  const coronasDetalle = coronasModo === 'tiempo'
+    ? `coronas por tiempo (sin válvulas dosificadoras; bombeo regulado con válvulas de aguja), ` +
+      `trabajo ${$('rd-coronas-trabajo').value || '—'} min, descanso/paro ${$('rd-coronas-descanso').value || '—'} min`
+    : `coronas por ciclos (válvulas dosificadoras), ciclos ${$('rd-coronas-ciclos').value || '—'}, ` +
+      `trabajo ${$('rd-coronas-trabajo').value || '—'} min, descanso/paro ${$('rd-coronas-descanso').value || '—'} min`;
   const capture = {
     client_uuid: clientUuid,
     capture_date: $('reg-fecha').value || todayMX(),
@@ -461,9 +467,11 @@ $('registrar-form').addEventListener('submit', async (e) => {
     corona_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('corona'),
     mechanical_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('mecanico')),
     consumption_day_kg: $('reg-consumo-dia').value ? Number($('reg-consumo-dia').value) : null,
-    consumption_previous_day_kg: $('reg-consumo-ant').value ? Number($('reg-consumo-ant').value) : null,
+    // Ya no se captura consumo del día anterior (Kevin, 15/12/2026);
+    // la columna existente se deja en null por compatibilidad.
+    consumption_previous_day_kg: null,
     notes: [$('reg-notas').value.trim(),
-      `Registro del día: coronas ciclos ${$('rd-coronas-ciclos').value || '—'}, trabajo ${$('rd-coronas-trabajo').value || '—'} min, descanso ${$('rd-coronas-descanso').value || '—'} min; ` +
+      `Registro del día: ${coronasDetalle}; ` +
       `inventario tambos 46K ${$('rd-inv-46k').value || '—'}, NTX ${$('rd-inv-ntx').value || '—'}, 25000 ${$('rd-inv-25000').value || '—'}; ` +
       `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
       `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
@@ -492,7 +500,9 @@ $('registrar-form').addEventListener('submit', async (e) => {
     ? 'Registro guardado. Se sube solo cuando hay internet.'
     : 'Guardado en este teléfono. Falta aplicar el esquema en Supabase para que se suba (ver README).';
   e.target.reset(); $('reg-fecha').value = todayMX(); $('reg-zafra').value = ZAFRA;
-  buildTempGrid(); updatePumpOptions(); await updateSyncBar();
+  buildTempGrid(); updatePumpOptions();
+  if (typeof rdActualizarModoCoronas === 'function') rdActualizarModoCoronas();
+  await updateSyncBar();
 });
 
 /* ---------- Hoy / Historial ---------- */
