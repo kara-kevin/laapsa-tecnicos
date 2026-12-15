@@ -180,7 +180,13 @@ function rdAplicarOcr(textoCrudo) {
   // Temperaturas: secuencia de números plausibles (25–110) en orden de lectura.
   const candidatos = (t.match(/\d+[.,]?\d*/g) || [])
     .map(rdNum).filter((n) => n !== null && n >= 25 && n <= 110);
-  const celdas = [...document.querySelectorAll('#reg-temps input')];
+  // La foto sigue el orden del formato, no el recorrido de captura:
+  // se asigna por molino 1→N, posición del formato y Libre antes que Cople.
+  const ordenPos = POSITIONS.map((p) => p.db);
+  const celdas = [...document.querySelectorAll('#reg-temps input')].sort((a, b) =>
+    (Number(a.dataset.molino) - Number(b.dataset.molino)) ||
+    (ordenPos.indexOf(a.dataset.pos) - ordenPos.indexOf(b.dataset.pos)) ||
+    ((a.dataset.side === 'Libre' ? 0 : 1) - (b.dataset.side === 'Libre' ? 0 : 1)));
   if (candidatos.length >= 10 && celdas.length) {
     celdas.forEach((inp, i) => {
       if (i < candidatos.length) { inp.value = candidatos[i]; rdMarcar(inp, 'foto'); puestos++; }

@@ -46,6 +46,7 @@ th,td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertic
 th{color:var(--blue)}
 .list-item{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0;background:#fff}
 .temp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.temp-tramo{grid-column:1/-1;background:var(--blue);color:#fff;font-weight:700;border-radius:8px;padding:8px 10px;margin-top:6px}
 .temp-cell{border:1px solid var(--line);border-radius:8px;padding:8px}
 .temp-cell label{margin:0 0 4px;font-size:13px}
 .temp-cell input{padding:8px}

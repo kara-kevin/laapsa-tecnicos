@@ -46,16 +46,9 @@ const POSITIONS = [
 const DENSITIES = { Viscopren: 0.889, BR25000: 0.892, '46K': 0.9 };
 const PUMPS_DEFAULT = ['Bomba 1', 'Bomba 2'];
 const PUMPS_PANUCO = ['Bomba para molinos 1 y 2', 'Bomba para molinos 3, 4 y 5', 'Bomba auxiliar 1', 'Bomba auxiliar 2'];
-// Temperatures are captured only here (per the Muse app rule):
-// Panuco 5, Ameca 5, San Nicolas 5, Tala A 6, Tala B 5.
-function tempMolinos(ingenio) {
-  if (ingenio.name === 'Pánuco') return 5;
-  if (ingenio.name === 'Ameca') return 5;
-  if (ingenio.name === 'San Nicolás') return 5;
-  if (ingenio.name === 'Tala' && ingenio.tandem === 'A') return 6;
-  if (ingenio.name === 'Tala' && ingenio.tandem === 'B') return 5;
-  return 0;
-}
+// Temperaturas en TODOS los ingenios (Kevin, 15/12/2026): cada ingenio
+// captura según su número de molinos (Tala con selector A/B). No hay
+// ingenios sin temperaturas.
 function ingenioKey(i) { return i.tandem ? `${i.name} · Tándem ${i.tandem}` : i.name; }
 function todayMX() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
@@ -358,25 +351,90 @@ function updatePumpOptions() {
   const pumps = ing && ing.name === 'Pánuco' ? PUMPS_PANUCO : PUMPS_DEFAULT;
   fillSelect($('reg-bomba'), pumps);
 }
+/* Orden fluido de captura, como rodean el tándem (Kevin, 15/12/2026):
+ * empieza por el lado elegido recorriendo molino 1 → N, cruza al final
+ * y regresa por el otro lado molino N → 1. En cada molino, las
+ * posiciones en el orden del formato FOR-021: Bagacera, Superior,
+ * Cañera, 4ª Maza, Donelly. Cada casilla guarda molino/posición/lado
+ * en sus data-*, así el dato guardado es correcto sin importar el
+ * orden en que se capturó. */
+const TEMP_LADO_KEY = 'laapsa_temp_lado_inicio_v1';
+function tempLadoInicio() {
+  const sel = $('reg-temp-lado-inicio');
+  if (sel && (sel.value === 'Libre' || sel.value === 'Cople')) return sel.value;
+  try {
+    const guardado = localStorage.getItem(TEMP_LADO_KEY);
+    if (guardado === 'Libre' || guardado === 'Cople') return guardado;
+  } catch (e) { /* private mode */ }
+  return 'Libre';
+}
 function buildTempGrid() {
-  const wrap = $('reg-temps'); wrap.innerHTML = '';
+  const wrap = $('reg-temps');
   const ing = currentIngenio();
+  // Conserva lo ya capturado al reconstruir por cambio de lado de inicio;
+  // al cambiar de ingenio no se arrastran temperaturas del anterior.
+  const previos = {};
+  if (ing && wrap.dataset.ingenio === ingenioKey(ing)) {
+    wrap.querySelectorAll('input').forEach((inp) => {
+      if (inp.value !== '') previos[`${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`] = inp.value;
+    });
+  }
+  wrap.innerHTML = '';
+  wrap.dataset.ingenio = ing ? ingenioKey(ing) : '';
   const note = $('reg-temp-note');
   if (!ing) { note.textContent = 'Elige un ingenio para ver sus chumaceras.'; return; }
-  const n = ing.molinos || tempMolinos(ing);
-  if (!n) { note.textContent = 'Este ingenio no tiene molinos registrados.'; return; }
-  note.textContent = `${n} molinos · 5 posiciones × Lado Libre / Lado Cople.`;
-  for (let m = 1; m <= n; m++) {
-    for (const pos of POSITIONS) {
-      for (const side of ['Libre', 'Cople']) {
+  const n = ing.molinos;
+  const ladoInicio = tempLadoInicio();
+  const otroLado = ladoInicio === 'Libre' ? 'Cople' : 'Libre';
+  const sel = $('reg-temp-lado-inicio');
+  if (sel) sel.value = ladoInicio;
+  note.textContent = `${ingenioKey(ing)}: ${n} molinos · temperaturas en todos los ingenios · empiezas por el lado ${ladoInicio.toLowerCase()} (molino 1 → ${n}) y regresas por el lado ${otroLado.toLowerCase()} (molino ${n} → 1).`;
+  const recorrido = [
+    { side: ladoInicio, molinos: Array.from({ length: n }, (_, i) => i + 1) },
+    { side: otroLado, molinos: Array.from({ length: n }, (_, i) => n - i) },
+  ];
+  let paso = 0;
+  const total = n * POSITIONS.length * 2;
+  recorrido.forEach((tramo) => {
+    const head = document.createElement('div');
+    head.className = 'temp-tramo';
+    head.textContent = `Lado ${tramo.side} · Molino ${tramo.molinos[0]} → Molino ${tramo.molinos[tramo.molinos.length - 1]}`;
+    wrap.appendChild(head);
+    tramo.molinos.forEach((m) => {
+      POSITIONS.forEach((pos) => {
+        paso++;
         const div = document.createElement('div');
         div.className = 'temp-cell';
-        div.innerHTML = `<label>M${m} · ${pos.label} · ${side}</label><input type="number" step="0.1" data-molino="${m}" data-pos="${pos.db}" data-side="${side}" placeholder="°C" required>`;
+        const valor = previos[`${m}|${pos.db}|${tramo.side}`];
+        div.innerHTML = `<label>${paso}. M${m} · ${pos.label} · ${tramo.side}</label>` +
+          `<input type="number" step="0.1" inputmode="decimal" enterkeyhint="${paso < total ? 'next' : 'done'}" ` +
+          `data-molino="${m}" data-pos="${pos.db}" data-side="${tramo.side}" data-paso="${paso}" ` +
+          `aria-label="Molino ${m}, ${pos.label}, lado ${tramo.side}" placeholder="°C" required` +
+          `${valor !== undefined ? ` value="${esc(valor)}"` : ''}>`;
         wrap.appendChild(div);
-      }
-    }
-  }
+      });
+    });
+  });
 }
+/* Avance automático: Enter pasa a la siguiente casilla del recorrido
+ * (sin enviar el formulario). El botón "siguiente" del teclado móvil
+ * también sigue este orden porque es el orden del DOM. */
+$('reg-temps').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !e.target.matches('#reg-temps input')) return;
+  e.preventDefault();
+  const inputs = [...document.querySelectorAll('#reg-temps input')];
+  const idx = inputs.indexOf(e.target);
+  const siguiente = inputs[idx + 1];
+  if (siguiente) { siguiente.focus(); siguiente.select(); }
+  else e.target.blur();
+});
+$('reg-temp-lado-inicio').addEventListener('change', () => {
+  try { localStorage.setItem(TEMP_LADO_KEY, $('reg-temp-lado-inicio').value); } catch (e) { /* private mode */ }
+  buildTempGrid();
+  if (typeof rdValidar === 'function') rdValidar();
+  const primera = document.querySelector('#reg-temps input');
+  if (primera) primera.focus();
+});
 
 /* ---------- Registrar ---------- */
 $('registrar-form').addEventListener('submit', async (e) => {

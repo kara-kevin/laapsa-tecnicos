@@ -2,18 +2,24 @@
  * Caches the app shell (HTML/JS/CSS/manifest/icons) so the app opens
  * offline. It does NOT cache Supabase data: data lives in IndexedDB
  * (see app.js outbox) and is synced when the phone is back online.
- * Bump CACHE_NAME on every release so users get the new shell.
+ * Bump CACHE_NAME (and the ?v= in index.html + the version note on the
+ * login screen) on every release so users get the new shell.
+ *
+ * Actualización: con red, el shell se pide primero a la red
+ * (network-first, sin caché HTTP) para tomar la versión nueva al
+ * abrir; sin red se usa la copia guardada. Al instalar, skipWaiting
+ * + clients.claim y limpieza de cachés viejas.
  */
-const CACHE_NAME = 'laapsa-servicio-tecnico-v4';
+const CACHE_NAME = 'laapsa-servicio-tecnico-v5';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
-  './usuarios.js',
-  './modulos.js',
-  './preregistro.js',
-  './config.js',
+  './styles.css?v=5',
+  './app.js?v=5',
+  './usuarios.js?v=5',
+  './modulos.js?v=5',
+  './preregistro.js?v=5',
+  './config.js?v=5',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -22,7 +28,9 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(APP_SHELL))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -40,19 +48,19 @@ self.addEventListener('fetch', (event) => {
   if (url.origin.includes('supabase.co') || url.origin.includes('nominatim.openstreetmap.org')) {
     return; // let the browser do a normal network fetch
   }
-  // Same-origin app shell: cache-first, fall back to network, then cache.
+  // Same-origin app shell: network-first (fresh version when online,
+  // bypassing the HTTP cache), falling back to the saved copy offline.
   if (event.request.method === 'GET' && url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(event.request).then((cached) => {
-        const network = fetch(event.request).then((resp) => {
-          if (resp && resp.ok) {
-            const copy = resp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return resp;
-        }).catch(() => cached);
-        return cached || network;
-      })
+      fetch(event.request, { cache: 'no-store' }).then((resp) => {
+        if (resp && resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return resp;
+      }).catch(() =>
+        caches.match(event.request).then((cached) => cached || caches.match('./index.html'))
+      )
     );
   }
 });

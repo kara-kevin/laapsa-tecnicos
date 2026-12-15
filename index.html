@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 <header class="topbar">
@@ -50,6 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v5</p>
   </div>
 </div>
 
@@ -136,6 +137,12 @@
 
           <h3>Temperaturas (°C) — chumaceras</h3>
           <p id="reg-temp-note" class="muted small"></p>
+          <label for="reg-temp-lado-inicio">¿Por qué lado empiezas?</label>
+          <select id="reg-temp-lado-inicio">
+            <option value="Libre">Lado libre</option>
+            <option value="Cople">Lado cople</option>
+          </select>
+          <p class="muted small">La lista sigue tu recorrido rodeando el tándem: un lado completo del molino 1 al último y de regreso por el otro lado. En cada molino: Bagacera, Superior, Cañera, 4ª Maza y Donelly, como en el formato. Pulsa Enter / siguiente para avanzar a la próxima casilla.</p>
           <div id="reg-temps" class="temp-grid"></div>
 
           <h3>Apartado 3 — Chumaceras · Farval</h3>
@@ -393,15 +400,27 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js"></script>
-<script src="app.js"></script>
-<script src="usuarios.js"></script>
-<script src="modulos.js"></script>
-<script src="preregistro.js"></script>
+<script src="config.js?v=5"></script>
+<script src="app.js?v=5"></script>
+<script src="usuarios.js?v=5"></script>
+<script src="modulos.js?v=5"></script>
+<script src="preregistro.js?v=5"></script>
 <script>
   if ('serviceWorker' in navigator) {
+    // Al abrir con red se busca la versión nueva: el registro no usa la
+    // caché HTTP para sw.js y, cuando el SW nuevo toma control, la página
+    // se recarga una sola vez para quedar en la versión actualizada.
+    let recargandoPorActualizacion = false;
+    const habiaControlador = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!habiaControlador || recargandoPorActualizacion) return;
+      recargandoPorActualizacion = true;
+      window.location.reload();
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW no registrado', e));
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update())
+        .catch((e) => console.warn('SW no registrado', e));
     });
   }
 </script>
