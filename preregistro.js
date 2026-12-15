@@ -58,7 +58,7 @@ const RD_CHECK_ITEMS = [
   { key: 'mecanico', label: 'Problema mecánico' },
 ];
 function rdMolinosActual() {
-  // currentIngenio() respeta el selector de tándem: Tala B = 5 molinos.
+  // currentIngenio() lee el selector Ingenio: Tala · Tándem B = 5 molinos.
   const ing = (typeof currentIngenio === 'function') ? currentIngenio()
     : INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
   return ing ? ing.molinos : 0;
@@ -77,19 +77,6 @@ function rdMostrarFotos(itemP1, itemP2) {
   poner('rd-foto-p1', itemP1);
   poner('rd-foto-p2', itemP2);
   if (itemP1 || itemP2) wrap.classList.remove('hidden');
-}
-/* Tándem de Tala en Preregistro: visible y obligatorio si el ingenio es
- * Tala; el selector de ingenio y el de tándem dicen lo mismo. */
-function sincronizarTandemPre() {
-  const sel = $('pre-ingenio'); const wrap = $('pre-tandem-wrap'); const tan = $('pre-tandem');
-  if (!sel || !wrap || !tan) return null;
-  const ing = INGENIOS.find((i) => ingenioKey(i) === sel.value);
-  const esTala = !!(ing && ing.name === 'Tala');
-  wrap.classList.toggle('hidden', !esTala);
-  tan.required = esTala;
-  if (esTala && ing.tandem) tan.value = ing.tandem;
-  if (!esTala) tan.value = '';
-  return ing;
 }
 function rdChecklistValores() {
   const valores = {};
@@ -191,10 +178,6 @@ function rdPrefillBase() {
   if ($('pre-ingenio').value) {
     $('reg-ingenio').value = $('pre-ingenio').value;
     $('reg-ingenio').dispatchEvent(new Event('change'));
-    if ($('pre-tandem') && $('pre-tandem').value && $('reg-tandem').value !== $('pre-tandem').value) {
-      $('reg-tandem').value = $('pre-tandem').value;
-      $('reg-tandem').dispatchEvent(new Event('change'));
-    }
   }
   if ($('pre-fecha').value) $('reg-fecha').value = $('pre-fecha').value;
   const tecnico = $('pre-tecnico').value.trim() || (id && id.nombre) || '';
@@ -317,12 +300,8 @@ function rdAplicarKara(datos) {
     $('reg-ingenio').value = ingenioKara;
     $('reg-ingenio').dispatchEvent(new Event('change'));
   }
-  if (tandemKara && $('reg-tandem').value !== tandemKara) {
-    $('reg-tandem').value = tandemKara;
-    $('reg-tandem').dispatchEvent(new Event('change'));
-  }
   Object.entries(campos).forEach(([cid, valor]) => {
-    if (cid === 'temps' || cid === 'checklist' || cid === 'reg-ingenio' || cid === 'reg-tandem' ||
+    if (cid === 'temps' || cid === 'checklist' || cid === 'reg-ingenio' ||
         valor === null || valor === undefined || valor === '') return;
     const el = $(cid);
     if (!el) return;
@@ -450,10 +429,6 @@ function rrIniciarConsultaAutomatica() {
 /* ---------- Guardar foto (cola de Fotos de reportes) y pasar ---------- */
 async function preGuardarYPasar() {
   if (!$('pre-ingenio').value) { preMsg('Elige el ingenio.', 'error'); return; }
-  if ($('pre-ingenio').value.startsWith('Tala') && !$('pre-tandem').value) {
-    preMsg('Elige el tándem de Tala: A tiene 6 molinos y B tiene 5 molinos.', 'error'); return;
-  }
-  sincronizarTandemPre();
   if (!$('pre-tecnico').value.trim()) { preMsg('Escribe tu nombre de técnico.', 'error'); return; }
   if (!preBlobP1) { preMsg('Primero toma la foto de la Página 1 del reporte.', 'error'); return; }
   if (!preBlobP2) { preMsg('Falta la foto de la Página 2 (checklist). Tómala para que Kara revise el formato completo.', 'error'); return; }
@@ -505,38 +480,8 @@ function rdSnapshot() {
 
 /* ---------- Arranque ---------- */
 (function initPreregistro() {
-  const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: ingenioKey(i) }));
+  const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: i.tandem ? `${ingenioKey(i)} (${i.molinos} molinos)` : ingenioKey(i) }));
   fillSelect($('pre-ingenio'), ingItems, 'Elige el ingenio');
-  $('pre-ingenio').addEventListener('change', sincronizarTandemPre);
-  $('pre-tandem').addEventListener('change', () => {
-    const t = $('pre-tandem').value;
-    const ing = INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
-    if (ing) $('pre-ingenio').value = ingenioKey(ing);
-    sincronizarTandemPre();
-  });
-  sincronizarTandemPre();
-  $('pre-fecha').value = todayMX();
-  const id = (typeof identidadGuardada === 'function') ? identidadGuardada() : null;
-  if (id && id.nombre) $('pre-tecnico').value = id.nombre;
-
-  const elegir = async (input, pagina) => {
-    const file = input.files && input.files[0];
-    if (!file) return;
-    const blob = await compressImage(file);
-    if (pagina === 1) preBlobP1 = blob; else preBlobP2 = blob;
-    const prev = $(pagina === 1 ? 'pre-preview-p1' : 'pre-preview-p2');
-    prev.src = URL.createObjectURL(blob);
-    prev.classList.remove('hidden');
-    preMsg(preBlobP1 && preBlobP2
-      ? 'Las dos páginas están listas. Toca «Enviar fotos a Kara y pasar al Registro del día».'
-      : `Página ${pagina} lista. Falta la página ${pagina === 1 ? 2 : 1}.`);
-  };
-  [1, 2].forEach((pagina) => {
-    $(`pre-btn-p${pagina}-camara`).addEventListener('click', () => $(`pre-foto-p${pagina}-camara`).click());
-    $(`pre-btn-p${pagina}-galeria`).addEventListener('click', () => $(`pre-foto-p${pagina}-galeria`).click());
-    $(`pre-foto-p${pagina}-camara`).addEventListener('change', (e) => elegir(e.target, pagina));
-    $(`pre-foto-p${pagina}-galeria`).addEventListener('change', (e) => elegir(e.target, pagina));
-  });
   rdBuildChecklist();
   $('reg-ingenio').addEventListener('change', () => { rdBuildChecklist(); rdValidar(); });
   const btnTodoNo = $('rd-checklist-todo-no');
@@ -591,8 +536,8 @@ function rdSnapshot() {
       if (b.dataset.view === 'registro-dia') rrIniciarConsultaAutomatica();
       else rrDetenerConsulta();
     }, 50)));
-  // Si cambia ingenio/fecha/técnico/tándem con la vista abierta, consultar de nuevo sola.
-  ['reg-ingenio', 'reg-fecha', 'reg-tecnico', 'reg-tandem'].forEach((cid) => {
+  // Si cambia ingenio/fecha/técnico con la vista abierta, consultar de nuevo sola.
+  ['reg-ingenio', 'reg-fecha', 'reg-tecnico'].forEach((cid) => {
     const el = $(cid);
     if (el) el.addEventListener('change', () => {
       if (rdVistaRegistroAbierta()) rrIniciarConsultaAutomatica();

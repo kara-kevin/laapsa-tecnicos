@@ -47,7 +47,7 @@ const DENSITIES = { Viscopren: 0.889, BR25000: 0.892, '46K': 0.9 };
 const PUMPS_DEFAULT = ['Bomba 1', 'Bomba 2'];
 const PUMPS_PANUCO = ['Bomba para molinos 1 y 2', 'Bomba para molinos 3, 4 y 5', 'Bomba auxiliar 1', 'Bomba auxiliar 2'];
 // Temperaturas en TODOS los ingenios (Kevin, 15/12/2026): cada ingenio
-// captura según su número de molinos (Tala con selector A/B). No hay
+// captura según su número de molinos (Tala A y B como opciones del selector Ingenio). No hay
 // ingenios sin temperaturas.
 function ingenioKey(i) { return i.tandem ? `${i.name} · Tándem ${i.tandem}` : i.name; }
 function todayMX() {
@@ -302,7 +302,7 @@ function fillSelect(el, items, placeholder) {
   items.forEach((it) => { const o = document.createElement('option'); o.value = it.value ?? it; o.textContent = it.label ?? it; el.appendChild(o); });
 }
 function buildSelectors() {
-  const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: ingenioKey(i) }));
+  const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: i.tandem ? `${ingenioKey(i)} (${i.molinos} molinos)` : ingenioKey(i) }));
   fillSelect($('reg-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('an-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('tk-ingenio'), ingItems, 'Elige el ingenio');
@@ -324,32 +324,9 @@ function buildSelectors() {
   updatePumpOptions();
   buildTempGrid();
 }
-function sincronizarTandemRegistro() {
-  const ing = INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
-  const esTala = !!(ing && ing.name === 'Tala');
-  $('reg-tandem-wrap').classList.toggle('hidden', !esTala);
-  $('reg-tandem').required = esTala;
-  if (esTala && ing.tandem) $('reg-tandem').value = ing.tandem;
-  if (!esTala) $('reg-tandem').value = '';
-  return ing;
-}
 $('reg-ingenio').addEventListener('change', () => {
-  const ing = sincronizarTandemRegistro();
+  const ing = INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
   if (ing) $('reg-tecnico').value = ing.tecnico || '';
-  updatePumpOptions();
-  buildTempGrid();
-  if (typeof rdBuildChecklist === 'function') rdBuildChecklist();
-  if (typeof rdValidar === 'function') rdValidar();
-});
-$('reg-tandem').addEventListener('change', () => {
-  const t = $('reg-tandem').value;
-  const ing = INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
-  if (ing) {
-    // El selector de ingenio y el de tándem dicen lo mismo: Tala B = 5 molinos.
-    $('reg-ingenio').value = ingenioKey(ing);
-    $('reg-tecnico').value = ing.tecnico || '';
-  }
-  $('reg-tandem').required = true;
   updatePumpOptions();
   buildTempGrid();
   if (typeof rdBuildChecklist === 'function') rdBuildChecklist();
@@ -358,12 +335,7 @@ $('reg-tandem').addEventListener('change', () => {
 function currentIngenio() {
   const sel = $('reg-ingenio').value;
   if (!sel) return null;
-  if (sel.startsWith('Tala')) {
-    const t = $('reg-tandem').value;
-    if (!t) return null; // tándem obligatorio: sin elegir no hay molinos
-    return INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
-  }
-  return INGENIOS.find((i) => ingenioKey(i) === sel);
+  return INGENIOS.find((i) => ingenioKey(i) === sel) || null;
 }
 function updatePumpOptions() {
   const ing = currentIngenio();
@@ -404,7 +376,7 @@ function buildTempGrid() {
   wrap.innerHTML = '';
   wrap.dataset.ingenio = ing ? ingenioKey(ing) : '';
   const note = $('reg-temp-note');
-  if (!ing) { note.textContent = $('reg-ingenio').value.startsWith('Tala') ? 'Elige el tándem de Tala: A tiene 6 molinos y B tiene 5 molinos.' : 'Elige un ingenio para ver sus chumaceras.'; return; }
+  if (!ing) { note.textContent = 'Elige un ingenio para ver sus chumaceras.'; return; }
   const n = ing.molinos;
   const ladoInicio = tempLadoInicio();
   const otroLado = ladoInicio === 'Libre' ? 'Cople' : 'Libre';
