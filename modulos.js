@@ -486,12 +486,11 @@ async function frPintarLista() {
     const file = input.files && input.files[0];
     if (!file) return;
     frBlob = await compressImage(file);
+    input.value = '';
     const prev = $('fr-preview');
     prev.src = URL.createObjectURL(frBlob);
     prev.classList.remove('hidden');
   };
-  $('fr-btn-camara').addEventListener('click', () => $('fr-foto-camara').click());
-  $('fr-btn-galeria').addEventListener('click', () => $('fr-foto-galeria').click());
   $('fr-foto-camara').addEventListener('change', (e) => elegirFoto(e.target));
   $('fr-foto-galeria').addEventListener('change', (e) => elegirFoto(e.target));
   $('fr-guardar').addEventListener('click', async () => {

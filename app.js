@@ -565,15 +565,16 @@ function subscribeRealtime() {
 
 /* ---------- Anomalías ---------- */
 let anomalyPhotoBlob = null;
-$('an-foto-btn').addEventListener('click', () => $('an-foto').click());
-$('an-foto-sys').addEventListener('click', () => { const i = $('an-foto'); i.removeAttribute('capture'); i.click(); });
-$('an-foto').addEventListener('change', async (e) => {
+const anElegirFoto = async (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
   anomalyPhotoBlob = await compressImage(file);
   const prev = $('an-foto-preview');
   prev.src = URL.createObjectURL(anomalyPhotoBlob); prev.classList.remove('hidden');
-});
+  e.target.value = '';
+};
+$('an-foto').addEventListener('change', anElegirFoto);
+$('an-foto-galeria').addEventListener('change', anElegirFoto);
 async function compressImage(file) {
   // Downscale to max 1280 px, JPEG ~0.8 — keeps the 1 GB Storage budget usable.
   try {
@@ -599,7 +600,7 @@ $('anomalia-form').addEventListener('submit', async (e) => {
     commitment_date: $('an-compromiso').value || null,
   };
   await saveQueued('anomalies', row, anomalyPhotoBlob);
-  anomalyPhotoBlob = null; $('an-foto-preview').classList.add('hidden'); $('an-foto').value = '';
+  anomalyPhotoBlob = null; $('an-foto-preview').classList.add('hidden'); $('an-foto').value = ''; $('an-foto-galeria').value = '';
   e.target.reset(); await loadAnomalias(); await updateSyncBar();
 });
 async function loadAnomalias() {
