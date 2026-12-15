@@ -10,16 +10,16 @@
  * abrir; sin red se usa la copia guardada. Al instalar, skipWaiting
  * + clients.claim y limpieza de cachés viejas.
  */
-const CACHE_NAME = 'laapsa-servicio-tecnico-v12';
+const CACHE_NAME = 'laapsa-servicio-tecnico-v13';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=11',
-  './app.js?v=11',
-  './usuarios.js?v=11',
-  './modulos.js?v=11',
-  './preregistro.js?v=11',
-  './config.js?v=11',
+  './styles.css?v=13',
+  './app.js?v=13',
+  './usuarios.js?v=13',
+  './modulos.js?v=13',
+  './preregistro.js?v=13',
+  './config.js?v=13',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

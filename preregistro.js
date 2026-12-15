@@ -414,6 +414,32 @@ let rrPollTimer = null;
 let rrConsultaEnCurso = false;
 let rrRevisionAplicadaId = null;
 let rrClaveConsulta = null;
+/* Normaliza nombre de ingenio para comparar sin depender de acentos,
+ * mayúsculas ni separadores: "Tala · Tándem B" -> "tala tandem b". */
+function rrNorm(txt) {
+  return String(txt || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+/* Ingenio efectivo de una fila de revisión: el de la fila, o el que
+ * traen los datos de Kara (reg-ingenio / tandem) si la fila solo dice
+ * p. ej. "Tala". Así Tala A y Tala B nunca se mezclan. */
+function rrIngenioFila(r) {
+  const datos = (r && r.datos && typeof r.datos === 'object') ? r.datos : {};
+  const campos = (datos.campos && typeof datos.campos === 'object') ? datos.campos : datos;
+  if (campos['reg-ingenio']) return campos['reg-ingenio'];
+  const tandem = campos['reg-tandem'] || datos.tandem || null;
+  if (tandem && rrNorm(r.ingenio).startsWith('tala')) return `Tala · Tándem ${tandem}`;
+  return r.ingenio || '';
+}
+function rrFechaFila(r) {
+  const datos = (r && r.datos && typeof r.datos === 'object') ? r.datos : {};
+  const campos = (datos.campos && typeof datos.campos === 'object') ? datos.campos : datos;
+  return r.fecha || campos['reg-fecha'] || '';
+}
+function rrFechaBonita(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || '');
+}
 function rdVistaRegistroAbierta() {
   const v = $('view-registro-dia');
   return !!(v && v.classList.contains('active'));
@@ -426,8 +452,10 @@ async function rdConsultarRevisionKara() {
   const ingenio = $('reg-ingenio').value;
   const fecha = $('reg-fecha').value || todayMX();
   const tecnico = $('reg-tecnico').value.trim();
-  const clave = `${ingenio}|${fecha}|${tecnico}`;
-  if (clave !== rrClaveConsulta) { rrClaveConsulta = clave; rrRevisionAplicadaId = null; }
+  // La clave es solo el ingenio: aplicar una revisión ajusta la fecha
+  // (y el técnico) a los del reporte, y eso no debe reiniciar el
+  // control de "ya aplicada" ni pisar correcciones del técnico.
+  if (ingenio !== rrClaveConsulta) { rrClaveConsulta = ingenio; rrRevisionAplicadaId = null; }
   if (!ingenio) {
     rdEstadoKara('Esperando revisión de Kara ⏳');
     rrMsg('Elige el ingenio y la app buscará sola la revisión de Kara.', 'warn');
@@ -449,10 +477,16 @@ async function rdConsultarRevisionKara() {
   rrConsultaEnCurso = true;
   try {
     await rrSincronizarCola().catch(() => {});
+    /* NO exigir fecha ni técnico exactos: Kevin puede subir hoy el
+     * reporte de ayer de otro técnico (Tala B 14/12 de Raymundo) y el
+     * Registro del día abre con fecha de hoy y su nombre. Se trae lo
+     * reciente del ingenio y se elige en el cliente. Para Tala se
+     * trae "Tala%" y se separa A/B con rrIngenioFila. */
     let q = sb.from('report_reviews').select('*')
-      .eq('ingenio', ingenio).eq('fecha', fecha)
-      .order('created_at', { ascending: false }).limit(5);
-    if (tecnico) q = q.eq('tecnico', tecnico);
+      .order('created_at', { ascending: false }).limit(20);
+    q = rrNorm(ingenio).startsWith('tala')
+      ? q.ilike('ingenio', 'Tala%')
+      : q.eq('ingenio', ingenio);
     const { data, error } = await q;
     if (error) {
       rrMsg(/report_reviews|relation|schema cache/i.test(error.message || '')
@@ -460,24 +494,53 @@ async function rdConsultarRevisionKara() {
         : 'No se pudo consultar la revisión todavía; la app seguirá intentando sola. Puedes llenar a mano.', 'warn');
       return 'pendiente';
     }
-    const filas = data || [];
-    const revisada = filas.find((r) => r.estado === 'revisada' && r.datos);
+    const filas = (data || []).filter((r) => rrNorm(rrIngenioFila(r)) === rrNorm(ingenio));
+    const revisadas = filas.filter((r) => r.estado === 'revisada' && r.datos);
+    /* Prioridad: misma fecha y técnico, misma fecha, y si no, la
+     * revisada más reciente del ingenio (últimos 14 días respecto a
+     * la fecha en pantalla) ajustando la fecha a la del reporte. */
+    const enVentana = (r) => {
+      const f = rrFechaFila(r);
+      if (!f) return true;
+      const dias = (Date.parse(fecha) - Date.parse(f)) / 86400000;
+      return isNaN(dias) || (dias >= -1 && dias <= 14);
+    };
+    const revisada =
+      revisadas.find((r) => rrFechaFila(r) === fecha && tecnico && rrNorm(r.tecnico) === rrNorm(tecnico)) ||
+      revisadas.find((r) => rrFechaFila(r) === fecha) ||
+      revisadas.find(enVentana) || null;
     if (revisada) {
+      const fechaRev = rrFechaFila(revisada);
+      const tecnicoRev = revisada.tecnico || '';
+      const otraFecha = fechaRev && fechaRev !== fecha;
+      const otroTecnico = tecnicoRev && tecnico && rrNorm(tecnicoRev) !== rrNorm(tecnico);
       rdEstadoKara('Revisión de Kara lista ✅', 'info');
       if (rrRevisionAplicadaId !== revisada.id) {
         rrRevisionAplicadaId = revisada.id;
+        // Ajustar primero la fecha a la del reporte revisado.
+        if (otraFecha) $('reg-fecha').value = fechaRev;
         const puestos = rdAplicarKara(revisada.datos);
+        if (otraFecha && $('reg-fecha').value !== fechaRev) $('reg-fecha').value = fechaRev;
         const faltan = rdValidar();
-        rrMsg(`Kara ya revisó tus fotos: se prellenaron ${puestos} dato(s) en verde, confírmalos.` +
+        const origen = (otraFecha || otroTecnico)
+          ? ` Es la revisión del reporte de ${ingenio} del ${rrFechaBonita(fechaRev)}${tecnicoRev ? ` (${tecnicoRev})` : ''}; ajusté la fecha del registro a la del reporte.`
+          : '';
+        rrMsg(`Kara ya revisó las fotos: se prellenaron ${puestos} dato(s) en verde, confírmalos.${origen}` +
           (faltan ? ` Faltan ${faltan} en rojo: llénalos para poder guardar.` : ' No falta nada: ya puedes guardar.'), 'info');
+      } else if (otraFecha || otroTecnico) {
+        rrMsg(`Revisión de Kara ya aplicada: reporte de ${ingenio} del ${rrFechaBonita(fechaRev)}${tecnicoRev ? ` (${tecnicoRev})` : ''}. Tus correcciones no se pisan.`, 'info');
       }
       rrDetenerConsulta();
       return 'revisada';
     }
-    if (filas.some((r) => r.estado === 'pendiente_kara')) {
-      rrMsg('Kara está revisando tus fotos. Esta pantalla se actualiza sola en cuanto termine; también puedes llenar a mano desde ya.', 'warn');
+    if (revisadas.length) {
+      const r0 = revisadas[0];
+      rrMsg(`La revisión más reciente de Kara en ${ingenio} es del ${rrFechaBonita(rrFechaFila(r0))}${r0.tecnico ? ` (${r0.tecnico})` : ''}, muy anterior a esta fecha, y no la apliqué. Sube la foto de este día en Preregistro o llena a mano.`, 'warn');
+    } else if (filas.some((r) => r.estado === 'pendiente_kara')) {
+      const pend = filas.find((r) => r.estado === 'pendiente_kara');
+      rrMsg(`Kara está revisando las fotos de ${ingenio} del ${rrFechaBonita(rrFechaFila(pend))}${pend.tecnico ? ` (${pend.tecnico})` : ''}. Esta pantalla se actualiza sola en cuanto termine; también puedes llenar a mano desde ya.`, 'warn');
     } else {
-      rrMsg('Kara aún no tiene una foto tuya de este ingenio y fecha. Súbela en Preregistro, o llena el registro a mano. La app seguirá buscando sola mientras esta pantalla esté abierta.', 'warn');
+      rrMsg('Kara aún no tiene una foto de este ingenio. Súbela en Preregistro, o llena el registro a mano. La app seguirá buscando sola mientras esta pantalla esté abierta.', 'warn');
     }
     return 'pendiente';
   } catch (e) {
