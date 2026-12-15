@@ -161,6 +161,23 @@ function rdNormalizarCiclosCoronas(valor) {
  * - respeta un modo explícito de Kara cuando viene en los datos. */
 function rdPrepararDatosRegistro(camposOriginal, datos) {
   const campos = { ...(camposOriginal || {}) };
+  // Kg escritos por Kara (existencias y consumo por aplicación): se
+  // pasan a campos planos para que el snapshot y el detalle FOR-021
+  // los conserven; nunca se confunden con la medida en cm/pulgadas.
+  const kara = (datos && datos.kara && typeof datos.kara === 'object') ? datos.kara : {};
+  const medKg = kara.medidas_kg || (datos && datos.medidas_kg) || campos.medidas_kg || {};
+  const mapaKg = { trasvase:'rd-med-trasvase-kg', coronas:'rd-med-coronas-kg',
+    farval1:'rd-med-farval1-kg', farval2:'rd-med-farval2-kg',
+    'farval-1':'rd-med-farval1-kg', 'farval-2':'rd-med-farval2-kg' };
+  Object.entries(medKg || {}).forEach(([k,v]) => {
+    if (mapaKg[k] && v !== null && v !== undefined && v !== '') campos[mapaKg[k]] = v;
+  });
+  const consKg = kara.consumo_dia_kg || (datos && datos.consumo_dia_kg) || campos.consumo_dia_kg || {};
+  if (consKg.chumaceras !== null && consKg.chumaceras !== undefined && consKg.chumaceras !== '')
+    campos['reg-consumo-dia'] = consKg.chumaceras;
+  if (consKg.coronas !== null && consKg.coronas !== undefined && consKg.coronas !== '')
+    campos['rd-consumo-coronas'] = consKg.coronas;
+  delete campos.medidas_kg; delete campos.consumo_dia_kg; delete campos.kara;
   Object.keys(campos).forEach((cid) => {
     if (/consumo.*anterior|consumo-ant|previous.*consumption|consumption_previous/i.test(cid)) {
       delete campos[cid];

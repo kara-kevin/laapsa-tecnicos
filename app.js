@@ -733,6 +733,9 @@ $('registrar-form').addEventListener('submit', async (e) => {
         `inventario tambos 46K ${$('rd-inv-46k').value || '—'}, NTX ${$('rd-inv-ntx').value || '—'}, 25000 ${$('rd-inv-25000').value || '—'}; ` +
         `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
         `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
+        `existencias kg trasvase ${($('rd-med-trasvase-kg')||{}).value || '—'}, coronas ${($('rd-med-coronas-kg')||{}).value || '—'}, ` +
+        `Farval 1 ${($('rd-med-farval1-kg')||{}).value || '—'}, Farval 2 ${($('rd-med-farval2-kg')||{}).value || '—'}; ` +
+        `consumo chumaceras ${$('reg-consumo-dia').value || '—'} kg, coronas ${($('rd-consumo-coronas')||{}).value || '—'} kg; ` +
         `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`,
         (typeof rdChecklistResumen === 'function' ? rdChecklistResumen() : ''),
         (typeof rdTempsNoTomadasResumen === 'function' ? rdTempsNoTomadasResumen() : '')].filter(Boolean).join('\n'),
@@ -937,6 +940,10 @@ function for021ParseNotes(notes) {
   if (med) { out.campos['rd-unidad']=med[1]; out.campos['rd-med-trasvase']=med[2].trim(); out.campos['rd-med-coronas']=med[3].trim(); out.campos['rd-med-farval1']=med[4].trim(); out.campos['rd-med-farval2']=med[5].trim(); }
   const calc = /consumo calculado\s*([0-9]+(?:[.,][0-9]+)?)/i.exec(txt);
   if (calc) out.campos['rd-consumo-calc']=calc[1];
+  const cons = /consumo chumaceras\s*([0-9]+(?:[.,][0-9]+)?)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i.exec(txt);
+  if (cons) { out.campos['reg-consumo-dia']=cons[1]; out.campos['rd-consumo-coronas']=cons[2]; }
+  const ex = /existencias kg trasvase\s*([^,;]+),\s*coronas\s*([^,;]+),\s*Farval 1\s*([^,;]+),\s*Farval 2\s*([^;]+)/i.exec(txt);
+  if (ex) { out.campos['rd-med-trasvase-kg']=ex[1].trim(); out.campos['rd-med-coronas-kg']=ex[2].trim(); out.campos['rd-med-farval1-kg']=ex[3].trim(); out.campos['rd-med-farval2-kg']=ex[4].trim(); }
   const cor = /coronas por (tiempo|ciclos).*?(?:ciclos\s*([^,;]+),)?\s*trabajo\s*([^,;]+),\s*descanso\/paro\s*([^;]+)/i.exec(txt);
   if (cor) {
     out.campos['rd-coronas-modo']=cor[1].toLowerCase();
@@ -995,6 +1002,22 @@ async function for021DatosRegistro(registro) {
     if (c && c.temps) temps = { ...temps, ...c.temps };
     if (datos.checklist) checklist = { ...checklist, ...datos.checklist };
     if (c && c.checklist) checklist = { ...checklist, ...c.checklist };
+    // Datos anidados de Kara: kg escritos en el reporte (existencias y
+    // consumo por aplicación). Nunca se confunden con la medida en cm.
+    const kara = (datos.kara && typeof datos.kara === 'object') ? datos.kara : {};
+    const medKg = kara.medidas_kg || datos.medidas_kg || c.medidas_kg || {};
+    const mapaKg = { trasvase:'rd-med-trasvase-kg', coronas:'rd-med-coronas-kg',
+      farval1:'rd-med-farval1-kg', farval2:'rd-med-farval2-kg',
+      'farval-1':'rd-med-farval1-kg', 'farval-2':'rd-med-farval2-kg' };
+    Object.entries(medKg || {}).forEach(([k,v]) => {
+      if (mapaKg[k] && v !== null && v !== undefined && v !== '') campos[mapaKg[k]] = v;
+    });
+    const consKg = kara.consumo_dia_kg || datos.consumo_dia_kg || c.consumo_dia_kg || {};
+    if (consKg.chumaceras !== null && consKg.chumaceras !== undefined && consKg.chumaceras !== '')
+      campos['reg-consumo-dia'] = consKg.chumaceras;
+    if (consKg.coronas !== null && consKg.coronas !== undefined && consKg.coronas !== '')
+      campos['rd-consumo-coronas'] = consKg.coronas;
+    if (kara.modo_medida || datos.modo_medida) campos['rd-modo-medida'] = kara.modo_medida || datos.modo_medida;
   };
   // Cola local: captura y temperaturas aún sin subir.
   try {
@@ -1095,9 +1118,45 @@ function for021Render(d) {
     const v = for021Val(d, [id], '');
     return v === '' ? '' : `${v} ${unidad === 'pulgadas' ? 'PULG.' : 'CM.'}`;
   };
-  const kg = (ids) => { const v=for021Val(d,ids,''); return v===''?'':`${v} KG.`; };
-  const consumoCh = for021Val(d, ['reg-consumo-dia'], c.consumption_day_kg ?? '');
-  const consumoCor = for021Val(d, ['rd-consumo-coronas','reg-consumo-coronas','rd-consumo-calc'], '');
+  const num = (v) => {
+    if (v === null || v === undefined || v === '' || v === '—') return null;
+    const n = Number(String(v).replace(',', '.').replace(/[^0-9.\-]/g, ''));
+    return Number.isFinite(n) ? n : null;
+  };
+  const fmtKg = (n) => n === null ? '' : `${Math.round(n * 10) / 10} KG.`;
+  // Kg de existencia: primero el kg escrito en el reporte (Kara); si no
+  // viene, se calcula desde la medida. Tambo 2.345 kg/cm y Farval
+  // 1.496 kg/cm con 46K (densidad 0.9), escalados por densidad si el
+  // lubricante viene en los datos. Farval medido por vacío:
+  // existencia = (77 - vacío) x factor. Pulgadas se convierten a cm.
+  const DENS = { '46k':0.9, 'ntx':0.889, 'viscopren':0.889, 'br25000':0.892, '25000':0.892 };
+  const densidadDe = (ids) => {
+    const lub = String(for021Val(d, ids, '')).toLowerCase().replace(/\s+/g, '');
+    for (const k of Object.keys(DENS)) if (lub.includes(k)) return DENS[k];
+    return 0.9;
+  };
+  const modoMedida = String(for021Val(d, ['rd-modo-medida','modo-medida','modo_medida'], '')).toLowerCase();
+  const kgExistencia = (medId, kgIds, tipo, lubIds) => {
+    const escrito = num(for021Val(d, kgIds, ''));
+    if (escrito !== null) return fmtKg(escrito);
+    const med = num(for021Val(d, [medId], ''));
+    if (med === null) return '';
+    const cm = unidad === 'pulgadas' ? med * 2.54 : med;
+    const factor = (tipo === 'farval' ? 1.496 : 2.345) * (densidadDe(lubIds) / 0.9);
+    const nivelCm = (tipo === 'farval' && /vac/.test(modoMedida)) ? Math.max(0, 77 - cm) : cm;
+    return fmtKg(nivelCm * factor);
+  };
+  const consumoCh = for021Val(d, ['reg-consumo-dia','rd-consumo-chumaceras'], c.consumption_day_kg ?? '');
+  // Coronas: solo su consumo explícito. rd-consumo-calc es el TOTAL
+  // calculado (chumaceras + coronas), nunca el consumo de coronas ni
+  // la medida en cm; si no hay explícito y el total supera a
+  // chumaceras, coronas = total - chumaceras.
+  let consumoCor = for021Val(d, ['rd-consumo-coronas','reg-consumo-coronas'], '');
+  if (consumoCor === '') {
+    const total = num(for021Val(d, ['rd-consumo-calc'], ''));
+    const ch = num(consumoCh);
+    if (total !== null && ch !== null && total > ch) consumoCor = Math.round((total - ch) * 10) / 10;
+  }
   const obs1 = for021Val(d, ['reg-notas','observaciones'], d.notas.observaciones || '');
   const obs2 = for021Val(d, ['reg-notas-p2','observaciones-p2','rd-observaciones-p2'], obs1);
   const dato = (v) => `<span class="for021-dato">${esc(v ?? '')}</span>`;
@@ -1142,10 +1201,10 @@ function for021Render(d) {
           ALMACEN: ${dato(for021Val(d,['rd-inv-46k'],''))} TAMBOS 46K<br>
           ALMACEN: ${dato(for021Val(d,['rd-inv-ntx'],''))} TAMBOS NTX<br>
           ALMACEN: ${dato(for021Val(d,['rd-inv-25000'],''))} TAMBOS 25000</div>
-        <div>TRASVASE: ${dato(kg(['rd-med-trasvase-kg','trasvase-kg']))} ${dato(medida('rd-med-trasvase'))}<br>
-          CORONAS: ${dato(kg(['rd-med-coronas-kg','coronas-kg']))} ${dato(medida('rd-med-coronas'))}<br>
-          FARVAL 1: ${dato(kg(['rd-med-farval1-kg','farval1-kg']))} ${dato(medida('rd-med-farval1'))}<br>
-          FARVAL 2: ${dato(kg(['rd-med-farval2-kg','farval2-kg']))} ${dato(medida('rd-med-farval2'))}</div>
+        <div>TRASVASE: ${dato(kgExistencia('rd-med-trasvase',['rd-med-trasvase-kg','trasvase-kg'],'tambo',['rd-lubricante-trasvase','rd-lubricante-chumaceras','lubricante']))} ${dato(medida('rd-med-trasvase'))}<br>
+          CORONAS: ${dato(kgExistencia('rd-med-coronas',['rd-med-coronas-kg','coronas-kg'],'tambo',['rd-lubricante-coronas','lubricante-coronas']))} ${dato(medida('rd-med-coronas'))}<br>
+          FARVAL 1: ${dato(kgExistencia('rd-med-farval1',['rd-med-farval1-kg','farval1-kg'],'farval',['rd-lubricante-chumaceras','lubricante']))} ${dato(medida('rd-med-farval1'))}<br>
+          FARVAL 2: ${dato(kgExistencia('rd-med-farval2',['rd-med-farval2-kg','farval2-kg'],'farval',['rd-lubricante-chumaceras','lubricante']))} ${dato(medida('rd-med-farval2'))}</div>
         <div><strong>CONSUMO DEL DIA:</strong><br>Chumaceras: ${dato(consumoCh)}<br>Coronas: ${dato(consumoCor)}</div>
         <div class="for021-extra">Bomba en servicio: ${dato(bomba)}<br>Presión: ${dato(for021Val(d,['reg-presion'],c.pressure ?? ''))}</div>
       </aside>
