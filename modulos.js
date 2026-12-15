@@ -374,7 +374,11 @@ async function cgSincronizar(row, sistema) {
     consumption_24h_kg: row.kgDia,
   };
   try {
-    const { error } = await sb.from('tank_logs').insert(payload);
+    if (typeof asegurarPerfilPropio === 'function') await asegurarPerfilPropio();
+    let { error } = await sb.from('tank_logs').insert(payload);
+    if (error && typeof esErrorFkPerfil === 'function' && esErrorFkPerfil(error) && await asegurarPerfilPropio(true)) {
+      ({ error } = await sb.from('tank_logs').insert(payload));
+    }
     if (!error || error.code === '23505') {
       const hist = cgHistorial();
       const found = hist.find((r) => r.id === row.id);

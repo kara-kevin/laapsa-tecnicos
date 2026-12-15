@@ -455,6 +455,7 @@ async function rrSincronizarCola() {
   const cola = rrCola();
   if (!cola.length) return true;
   if (!rrHaySesion() || !navigator.onLine) return false;
+  if (typeof asegurarPerfilPropio === 'function') await asegurarPerfilPropio();
   const restantes = [];
   for (const r of cola) {
     try {

@@ -210,6 +210,60 @@ let ingeniosFromDb = (() => {
 })(); // {id, name, tandem, molinos}[] desde Supabase (con caché local)
 let flushing = false;
 
+/* Perfil propio en public.profiles: TODAS las tablas de captura tienen
+ * FK a profiles (technician_id/reported_by/recorded_by/tecnico_id), así
+ * que sin fila de perfil cualquier subida revienta con
+ * "..._technician_id_fkey". El upsert anterior (usuarios.js) no mandaba
+ * `email` (columna NOT NULL) y el error de Supabase se ignoraba en
+ * silencio: ningún usuario tenía perfil. Aquí se asegura para TODOS los
+ * usuarios precargados: id=auth uid, nombre y rol de la lista, email
+ * interno. Se llama al iniciar sesión/crear contraseña, al restaurar
+ * sesión, antes de guardar/subir y como reparación si un FK falla. */
+let perfilAseguradoUid = null;
+function usuarioPrecargadoDe(user) {
+  const correo = String((user && user.email) || '').toLowerCase();
+  try {
+    if (typeof USUARIOS_PRE !== 'undefined') {
+      const u = USUARIOS_PRE.find((x) => x.correo.toLowerCase() === correo);
+      if (u) return u;
+    }
+  } catch (e) { /* usuarios.js aún no carga */ }
+  try {
+    const id = (typeof identidadGuardada === 'function') ? identidadGuardada() : null;
+    if (id && String(id.correo || '').toLowerCase() === correo) {
+      return { nombre: id.nombre, correo: id.correo, rol: id.rol };
+    }
+  } catch (e) { /* */ }
+  return null;
+}
+async function asegurarPerfilPropio(forzar) {
+  if (testMode || !currentUser || !currentUser.id) return false;
+  if (!forzar && perfilAseguradoUid === currentUser.id) return true;
+  const pre = usuarioPrecargadoDe(currentUser);
+  const meta = currentUser.user_metadata || {};
+  const fila = {
+    id: currentUser.id,
+    full_name: (pre && pre.nombre) || meta.full_name || currentUser.email || 'Técnico LAAPSA',
+    email: (pre && pre.correo) || currentUser.email,
+    role: (pre && pre.rol) || meta.role || 'technician',
+  };
+  if (!fila.email) return false;
+  try {
+    const { error } = await sb.from('profiles').upsert(fila, { onConflict: 'id' });
+    if (error) throw error;
+    perfilAseguradoUid = currentUser.id;
+    if (!currentProfile) currentProfile = { ...fila };
+    return true;
+  } catch (e) {
+    console.warn('No se pudo asegurar el perfil:', e.message || e);
+    return false;
+  }
+}
+function esErrorFkPerfil(e) {
+  const txt = String((e && (e.message || e.details || e.code)) || e || '');
+  return (e && e.code === '23503') || /foreign key|_fkey/i.test(txt);
+}
+
 /* Insert one row; on duplicate client_uuid (23505) treat as success (idempotent retry). */
 async function sbInsert(table, row) {
   const { data, error } = await sb.from(table).insert(row).select().single();
@@ -233,6 +287,8 @@ async function flushOutbox() {
     // Si la lista de ingenios no cargó al abrir (red/RLS), reintentar
     // ahora: sin ella ningún pendiente con ingenio_id nulo se repara.
     if (!ingeniosFromDb) await loadReferenceData();
+    // Sin fila en profiles todo insert con FK revienta: asegurarla antes.
+    await asegurarPerfilPropio();
     const items = await outboxAll();
     for (const item of items) {
       if (item.testOnly) continue; // local test data, never syncs
@@ -257,7 +313,13 @@ async function flushOutbox() {
           if (upErr) throw upErr;
           payload.photo_path = path;
         }
-        await sbInsert(item.table, payload);
+        try {
+          await sbInsert(item.table, payload);
+        } catch (e) {
+          // FK a profiles: crear el perfil y reintentar UNA vez.
+          if (!esErrorFkPerfil(e) || !(await asegurarPerfilPropio(true))) throw e;
+          await sbInsert(item.table, payload);
+        }
         await outboxRemove(item.id);
         resumen.subidos++;
         if (item.table === 'captures') marcarRegistroLocal(payload.client_uuid, 'sincronizado', null);
@@ -375,7 +437,7 @@ async function showApp() {
   subscribeRealtime();
   if (typeof pintarAdmin === 'function') pintarAdmin();
   if (typeof aplicarAsignacion === 'function') aplicarAsignacion();
-  if (navigator.onLine) flushOutbox();
+  if (!testMode && navigator.onLine) { await asegurarPerfilPropio(); flushOutbox(); }
 }
 function showLogin() {
   $('login-view').classList.remove('hidden');
@@ -402,7 +464,7 @@ $('exit-test-btn').addEventListener('click', exitTestMode);
 /* Login: usuarios precargados en usuarios.js */
 $('logout-btn').addEventListener('click', async () => {
   if (testMode) { await exitTestMode(); return; }
-  await sb.auth.signOut(); currentUser = null; currentProfile = null; showLogin();
+  await sb.auth.signOut(); currentUser = null; currentProfile = null; perfilAseguradoUid = null; showLogin();
 });
 sb.auth.onAuthStateChange(async (_ev, session) => {
   if (session && !currentUser) { currentUser = session.user; await loadProfile(); showApp(); }

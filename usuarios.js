@@ -76,13 +76,10 @@ async function trasIngresar(u, user) {
   marcarReclamado(u.correo);
   guardarIdentidad(u);
   currentUser = user;
-  // Perfil/rol en BD: intento sin bloquear (RLS puede exigir admin).
-  try {
-    await sb.from('profiles').upsert(
-      { id: user.id, full_name: u.nombre, role: u.rol },
-      { onConflict: 'id' }
-    );
-  } catch (e) { /* queda la identidad local */ }
+  // Perfil en BD para TODOS: sin fila en profiles, las FK de
+  // captures/temperature_readings/etc. bloquean cualquier subida.
+  // (El upsert viejo no mandaba email NOT NULL y fallaba en silencio.)
+  await asegurarPerfilPropio(true);
   await loadProfile();
   if (!currentProfile) currentProfile = { full_name: u.nombre, role: u.rol };
   showApp();
@@ -221,6 +218,7 @@ async function desbloquearBiometrico() {
     const { data } = await sb.auth.getSession();
     if (data && data.session) {
       currentUser = data.session.user;
+      await asegurarPerfilPropio();
       await loadProfile();
       const id = identidadGuardada();
       if (!currentProfile && id) currentProfile = { full_name: id.nombre, role: id.rol };
