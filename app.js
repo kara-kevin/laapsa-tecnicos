@@ -369,8 +369,11 @@ function buildTempGrid() {
       (ing.name === 'Tala' && String(wrap.dataset.ingenio || '').startsWith('Tala')))) {
     // Al cambiar A↔B se conserva lo capturado de molinos 1-5; el molino 6
     // simplemente no se reconstruye en B y no se arrastra ni se valida.
-    wrap.querySelectorAll('input').forEach((inp) => {
-      if (inp.value !== '') previos[`${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`] = inp.value;
+    wrap.querySelectorAll('input[type="number"]').forEach((inp) => {
+      const k = `${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`;
+      if (inp.value !== '') previos[k] = inp.value;
+      const chk = inp.closest('.temp-cell')?.querySelector('.temp-no-tomada');
+      if (chk && chk.checked) previos[k] = 'NT';
     });
   }
   wrap.innerHTML = '';
@@ -400,11 +403,13 @@ function buildTempGrid() {
         const div = document.createElement('div');
         div.className = 'temp-cell';
         const valor = previos[`${m}|${pos.db}|${tramo.side}`];
+        const noTomada = valor === 'NT';
         div.innerHTML = `<label>${paso}. M${m} · ${pos.label} · ${tramo.side}</label>` +
           `<input type="number" step="0.1" inputmode="decimal" enterkeyhint="${paso < total ? 'next' : 'done'}" ` +
           `data-molino="${m}" data-pos="${pos.db}" data-side="${tramo.side}" data-paso="${paso}" ` +
           `aria-label="Molino ${m}, ${pos.label}, lado ${tramo.side}" placeholder="°C" required` +
-          `${valor !== undefined ? ` value="${esc(valor)}"` : ''}>`;
+          `${valor !== undefined && !noTomada ? ` value="${esc(valor)}"` : ''}${noTomada ? ' disabled' : ''}>` +
+          `<label class="temp-nt"><input type="checkbox" class="temp-no-tomada"${noTomada ? ' checked' : ''}> No se pudo tomar</label>`;
         wrap.appendChild(div);
       });
     });
@@ -416,7 +421,7 @@ function buildTempGrid() {
 $('reg-temps').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !e.target.matches('#reg-temps input')) return;
   e.preventDefault();
-  const inputs = [...document.querySelectorAll('#reg-temps input')];
+  const inputs = [...document.querySelectorAll('#reg-temps input[type="number"]:not(:disabled)')];
   const idx = inputs.indexOf(e.target);
   const siguiente = inputs[idx + 1];
   if (siguiente) { siguiente.focus(); siguiente.select(); }
@@ -426,7 +431,7 @@ $('reg-temp-lado-inicio').addEventListener('change', () => {
   try { localStorage.setItem(TEMP_LADO_KEY, $('reg-temp-lado-inicio').value); } catch (e) { /* private mode */ }
   buildTempGrid();
   if (typeof rdValidar === 'function') rdValidar();
-  const primera = document.querySelector('#reg-temps input');
+  const primera = document.querySelector('#reg-temps input[type="number"]:not(:disabled)');
   if (primera) primera.focus();
 });
 
@@ -463,7 +468,8 @@ $('registrar-form').addEventListener('submit', async (e) => {
       `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
       `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
       `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`,
-      (typeof rdChecklistResumen === 'function' ? rdChecklistResumen() : '')].filter(Boolean).join('\n'),
+      (typeof rdChecklistResumen === 'function' ? rdChecklistResumen() : ''),
+      (typeof rdTempsNoTomadasResumen === 'function' ? rdTempsNoTomadasResumen() : '')].filter(Boolean).join('\n'),
   };
   // If ingenio_id is null (schema not applied / no DB rows yet) the
   // row cannot be inserted in Supabase yet — it stays in the outbox
@@ -472,8 +478,8 @@ $('registrar-form').addEventListener('submit', async (e) => {
   await saveQueued('captures', capture);
   // Temperature lines (only those with a value).
   const temps = [];
-  document.querySelectorAll('#reg-temps input').forEach((inp) => {
-    if (inp.value === '') return;
+  document.querySelectorAll('#reg-temps input[type="number"]').forEach((inp) => {
+    if (inp.value === '' || inp.disabled) return;
     temps.push({
       client_uuid: uuid(), capture_id: null, // linked after the capture exists; see note in README
       capture_date: capture.capture_date, ingenio_id: ingenioId, zafra: capture.zafra,

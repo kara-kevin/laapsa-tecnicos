@@ -78,3 +78,6 @@ footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
 .de-kara{border:2px solid #2e9e5b!important;background:#eaf7ef!important}
 .temp-cell.de-kara-wrap{border-color:#2e9e5b;background:#eaf7ef}
 .de-kara-wrap::after{content:"revisado por Kara, confirma";display:block;font-size:11px;font-weight:700;color:#1d6b3c}
+
+.temp-nt{display:flex!important;gap:6px;align-items:center;font-size:12px!important;font-weight:600;margin-top:6px!important}
+.temp-nt input{width:auto!important;padding:0!important}

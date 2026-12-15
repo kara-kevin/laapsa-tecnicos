@@ -108,6 +108,7 @@ function rdBuildChecklist(previos) {
             <option value="">—</option>
             <option value="SI"${v === 'SI' ? ' selected' : ''}>SI</option>
             <option value="NO"${v === 'NO' ? ' selected' : ''}>NO</option>
+            <option value="NV"${v === 'NV' ? ' selected' : ''}>No viene / no revisado</option>
           </select></label>`;
       }).join('');
       div.innerHTML = `<label>M${m} · ${pos.label}</label>` + selects;
@@ -127,7 +128,11 @@ function rdChecklistResumen() {
       si.push(`M${sel.dataset.molino} ${sel.dataset.pos}: ${item ? item.label : sel.dataset.item}`);
     }
   });
-  return si.length ? `Checklist página 2 con SI: ${si.join('; ')}.` : 'Checklist página 2: todo NO.';
+  const nv = [...document.querySelectorAll('#rd-checklist-p2 select')]
+    .filter((sel) => sel.value === 'NV')
+    .map((sel) => `M${sel.dataset.molino} ${sel.dataset.pos}: ${(RD_CHECK_ITEMS.find((i) => i.key === sel.dataset.item) || {}).label || sel.dataset.item}`);
+  return (si.length ? `Checklist página 2 con SI: ${si.join('; ')}.` : 'Checklist página 2: sin SI.') +
+    (nv.length ? ` No viene/no revisado: ${nv.join('; ')}.` : '');
 }
 
 /* ---------- Validación en rojo en tiempo real ---------- */
@@ -136,7 +141,18 @@ function rdCampos() {
   if (!form) return [];
   return [...form.querySelectorAll('[required]')];
 }
+function rdTempNoTomada(inp) {
+  const chk = inp.closest('.temp-cell')?.querySelector('.temp-no-tomada');
+  return !!(chk && chk.checked);
+}
+function rdTempsNoTomadasResumen() {
+  const lista = [...document.querySelectorAll('#reg-temps input[type="number"]')]
+    .filter((inp) => rdTempNoTomada(inp))
+    .map((inp) => `M${inp.dataset.molino} ${inp.dataset.pos} ${inp.dataset.side}`);
+  return lista.length ? `Temperaturas no tomadas (marcadas por el técnico): ${lista.join('; ')}.` : '';
+}
 function rdValido(el) {
+  if (el.dataset && el.dataset.molino && rdTempNoTomada(el)) return true;
   const v = String(el.value ?? '').trim();
   if (!v) return false;
   if (el.type === 'number') {
@@ -197,9 +213,12 @@ function rdPrefillBase() {
       });
     }
     if (ult.temps) {
-      document.querySelectorAll('#reg-temps input').forEach((inp) => {
+      document.querySelectorAll('#reg-temps input[type="number"]').forEach((inp) => {
         const k = `${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`;
-        if (!inp.value && ult.temps[k] !== undefined) { inp.value = ult.temps[k]; rdMarcar(inp, 'ultima'); }
+        if (!inp.value && ult.temps[k] === 'NT') {
+          const chk = inp.closest('.temp-cell')?.querySelector('.temp-no-tomada');
+          if (chk) { chk.checked = true; inp.disabled = true; }
+        } else if (!inp.value && ult.temps[k] !== undefined) { inp.value = ult.temps[k]; rdMarcar(inp, 'ultima'); }
       });
     }
   }
@@ -309,10 +328,16 @@ function rdAplicarKara(datos) {
     if (rdPoner(cid, valor, 'kara')) puestos++;
   });
   if (temps && typeof temps === 'object') {
-    document.querySelectorAll('#reg-temps input').forEach((inp) => {
+    document.querySelectorAll('#reg-temps input[type="number"]').forEach((inp) => {
       const k = `${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`;
-      if (temps[k] !== undefined && temps[k] !== null && temps[k] !== '') {
-        inp.value = temps[k]; rdMarcar(inp, 'kara'); puestos++;
+      if (temps[k] === 'NT') {
+        const chk = inp.closest('.temp-cell')?.querySelector('.temp-no-tomada');
+        if (chk) { chk.checked = true; inp.value = ''; inp.disabled = true; rdMarcar(inp, 'kara'); puestos++; }
+      } else if (temps[k] !== undefined && temps[k] !== null && temps[k] !== '') {
+        inp.value = temps[k]; inp.disabled = false;
+        const chk = inp.closest('.temp-cell')?.querySelector('.temp-no-tomada');
+        if (chk) chk.checked = false;
+        rdMarcar(inp, 'kara'); puestos++;
       }
     });
   }
@@ -322,7 +347,8 @@ function rdAplicarKara(datos) {
       const k = `${sel.dataset.molino}|${sel.dataset.pos}|${sel.dataset.item}`;
       const v = checklist[k];
       if (v !== undefined && v !== null && v !== '') {
-        sel.value = (v === true || String(v).toUpperCase() === 'SI' || String(v).toUpperCase() === 'SÍ') ? 'SI' : 'NO';
+        sel.value = String(v).toUpperCase() === 'NV' ? 'NV'
+          : (v === true || String(v).toUpperCase() === 'SI' || String(v).toUpperCase() === 'SÍ') ? 'SI' : 'NO';
         rdMarcar(sel, 'kara'); puestos++;
       }
     });
@@ -468,8 +494,10 @@ function rdSnapshot() {
     if (el.id && el.type !== 'checkbox') campos[el.id] = el.value;
   });
   const temps = {};
-  document.querySelectorAll('#reg-temps input').forEach((inp) => {
-    if (inp.value !== '') temps[`${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`] = inp.value;
+  document.querySelectorAll('#reg-temps input[type="number"]').forEach((inp) => {
+    const k = `${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`;
+    if (rdTempNoTomada(inp)) temps[k] = 'NT';
+    else if (inp.value !== '') temps[k] = inp.value;
   });
   return {
     ingenio: $('reg-ingenio').value, fecha: $('reg-fecha').value,
@@ -509,7 +537,13 @@ function rdSnapshot() {
     if (e.target.dataset && e.target.dataset.origen) rdMarcar(e.target, null);
     rdValidar();
   });
-  form.addEventListener('change', rdValidar);
+  form.addEventListener('change', (e) => {
+    if (e.target.classList && e.target.classList.contains('temp-no-tomada')) {
+      const inp = e.target.closest('.temp-cell')?.querySelector('input[type="number"]');
+      if (inp) { inp.disabled = e.target.checked; if (e.target.checked) inp.value = ''; }
+    }
+    rdValidar();
+  });
   // Si intenta guardar incompleto (botón deshabilitado): decir cuántos faltan.
   $('rd-guardar-wrap').addEventListener('click', () => {
     const faltan = rdValidar();
