@@ -1,0 +1,848 @@
+/* LAAPSA Servicio Tecnico — multiuser PWA (static, Supabase direct).
+ * Tables are now applied in Supabase (see ../supabase-schema.sql).
+ * TEST MODE ("Probar sin cuenta"): the app works with NO Auth users
+ * at all — everything is saved only locally (IndexedDB outbox) and
+ * no Supabase insert/select is made. Test rows are marked testOnly
+ * in the outbox so they are NEVER uploaded, even after login.
+ * No password / service_role key is in this file. Auth is
+ * email + password via Supabase Auth, anon/publishable key only.
+ */
+'use strict';
+const CFG = window.LAAPSA_CONFIG || {};
+const SUPABASE_URL = CFG.SUPABASE_URL;
+const SUPABASE_ANON_KEY = CFG.SUPABASE_ANON_KEY;
+const ZAFRA = CFG.ZAFRA || '2025-2026';
+const BUCKET = CFG.STORAGE_BUCKET_ANOMALIES || 'anomaly-photos';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/* ---------- Reference data (fallback when Supabase is empty/offline) ---------- */
+const INGENIOS = [
+  { name: 'San Rafael de Pucte', tandem: null, molinos: 6, tecnico: 'José Octavio Arcique' },
+  { name: 'Ameca', tandem: null, molinos: 5, tecnico: 'Ramiro Martínez' },
+  { name: 'Santa Rosalía la Chontalpa', tandem: null, molinos: 6, tecnico: '' },
+  { name: 'El Naranjo', tandem: null, molinos: 6, tecnico: 'Enrique Alejandro Espinoza' },
+  { name: 'San Nicolás', tandem: null, molinos: 5, tecnico: '' },
+  { name: 'Pánuco', tandem: null, molinos: 5, tecnico: 'Daniel del Ángel' },
+  { name: 'El Mante', tandem: null, molinos: 6, tecnico: 'Enrique Alejandro Espinoza' },
+  { name: 'Pedernales', tandem: null, molinos: 5, tecnico: '' },
+  { name: 'Tres Valles', tandem: null, molinos: 7, tecnico: 'Eric Arturo Castillo' },
+  { name: 'Plan de San Luis', tandem: null, molinos: 6, tecnico: 'Jaime Alberto Vázquez' },
+  { name: 'Adolfo López Mateos', tandem: null, molinos: 6, tecnico: 'Alberto Domínguez Cruz' },
+  { name: 'Tala', tandem: 'A', molinos: 6, tecnico: 'Ramiro Martínez' },
+  { name: 'Tala', tandem: 'B', molinos: 5, tecnico: 'Raymundo Figueroa' },
+];
+// Checador dropdown: the 9 names Kevin gave (8 technicians + Kevin).
+const TECNICOS_CHECADOR = [
+  'Jaime Alberto Vázquez', 'Enrique Alejandro Espinoza', 'Ramiro Martínez',
+  'Raymundo Figueroa', 'José Octavio Arcique', 'Eric Arturo Castillo',
+  'Alberto Domínguez Cruz', 'Kevin Israel García Montañez', 'Daniel del Ángel',
+];
+const TECNICOS_TODOS = [...new Set([...TECNICOS_CHECADOR, ...INGENIOS.map((i) => i.tecnico).filter(Boolean)])];
+const POSITIONS = [
+  { label: 'Bagacera', db: 'Bagacera' }, { label: 'Superior', db: 'Superior' },
+  { label: 'Cañera', db: 'Canera' }, { label: '4ª Maza', db: '4a Maza' },
+  { label: 'Donelly', db: 'Donelly' },
+];
+const DENSITIES = { Viscopren: 0.889, BR25000: 0.892, '46K': 0.9 };
+const PUMPS_DEFAULT = ['Bomba 1', 'Bomba 2'];
+const PUMPS_PANUCO = ['Bomba para molinos 1 y 2', 'Bomba para molinos 3, 4 y 5', 'Bomba auxiliar 1', 'Bomba auxiliar 2'];
+// Temperatures are captured only here (per the Muse app rule):
+// Panuco 5, Ameca 5, San Nicolas 5, Tala A 6, Tala B 5.
+function tempMolinos(ingenio) {
+  if (ingenio.name === 'Pánuco') return 5;
+  if (ingenio.name === 'Ameca') return 5;
+  if (ingenio.name === 'San Nicolás') return 5;
+  if (ingenio.name === 'Tala' && ingenio.tandem === 'A') return 6;
+  if (ingenio.name === 'Tala' && ingenio.tandem === 'B') return 5;
+  return 0;
+}
+function ingenioKey(i) { return i.tandem ? `${i.name} · Tándem ${i.tandem}` : i.name; }
+function todayMX() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+}
+function uuid() {
+  return (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  }));
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function $(id) { return document.getElementById(id); }
+function showErr(msg) { const el = $('app-error'); el.textContent = msg; el.classList.remove('hidden'); setTimeout(() => el.classList.add('hidden'), 8000); }
+
+/* ---------- IndexedDB outbox (offline queue) ---------- */
+const DB_NAME = 'laapsa-pwa', DB_VER = 2;
+let dbPromise = null;
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VER);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('cache')) db.createObjectStore('cache', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('report_photos')) db.createObjectStore('report_photos', { keyPath: 'id' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+async function idb(store, mode, fn) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, mode);
+    const res = fn(tx.objectStore(store));
+    tx.oncomplete = () => resolve(res && res.result !== undefined ? res.result : undefined);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function outboxAdd(table, payload, photoBlob, testOnly) {
+  const item = { id: uuid(), table, payload, photoBlob: photoBlob || null, testOnly: !!testOnly, createdAt: new Date().toISOString(), attempts: 0 };
+  await idb('outbox', 'readwrite', (s) => s.add(item));
+  await updateSyncBar();
+  return item;
+}
+async function outboxAll() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('outbox', 'readonly').objectStore('outbox').getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function outboxRemove(id) { await idb('outbox', 'readwrite', (s) => s.delete(id)); }
+async function outboxCount() { return (await outboxAll()).length; }
+/* Local rows (test mode + pending queue): the full outbox entries for a table. */
+async function localRows(table) {
+  return (await outboxAll()).filter((i) => i.table === table);
+}
+async function outboxUpdate(id, patch) {
+  const db = await openDB();
+  const item = await new Promise((resolve, reject) => {
+    const req = db.transaction('outbox', 'readonly').objectStore('outbox').get(id);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  if (!item) return;
+  item.payload = { ...item.payload, ...patch };
+  await idb('outbox', 'readwrite', (s) => s.put(item));
+  await updateSyncBar();
+}
+
+let currentUser = null;
+let currentProfile = null;
+/* Test mode: no Auth users needed. Everything stays local; nothing
+ * is sent to Supabase. Persisted in localStorage so a reload stays
+ * in test mode until the user exits it. */
+let testMode = false;
+const TEST_MODE_KEY = 'laapsa_test_mode';
+const TEST_USER = { id: 'test-user', email: 'prueba@local' };
+const TEST_PROFILE = { full_name: 'Prueba' };
+let densities = { ...DENSITIES };
+let ingeniosFromDb = null; // {id, name, tandem, molinos}[] once schema is applied
+let flushing = false;
+
+/* Insert one row; on duplicate client_uuid (23505) treat as success (idempotent retry). */
+async function sbInsert(table, row) {
+  const { data, error } = await sb.from(table).insert(row).select().single();
+  if (error) {
+    if (error.code === '23505') return { data: row, dup: true };
+    throw error;
+  }
+  return { data };
+}
+
+/* Flush the outbox in order. Remove an item only after Supabase confirms it.
+ * Test-mode rows (testOnly) are NEVER uploaded — they stay local forever. */
+async function flushOutbox() {
+  if (testMode) return; // test mode: nothing leaves the phone
+  if (flushing) return;
+  flushing = true;
+  try {
+    const items = await outboxAll();
+    for (const item of items) {
+      if (item.testOnly) continue; // local test data, never syncs
+      try {
+        let payload = { ...item.payload };
+        if (item.table === 'anomalies' && item.photoBlob) {
+          const path = `${payload.ingenio_id || 'sin-ingenio'}/${payload.client_uuid}.jpg`;
+          const { error: upErr } = await sb.storage.from(BUCKET).upload(path, item.photoBlob, { contentType: 'image/jpeg', upsert: true });
+          if (upErr) throw upErr;
+          payload.photo_path = path;
+        }
+        await sbInsert(item.table, payload);
+        await outboxRemove(item.id);
+      } catch (e) {
+        console.warn('Flush falló (queda en cola):', item.table, e.message || e);
+        // keep in queue; stop this pass so order is preserved
+        break;
+      }
+    }
+  } finally { flushing = false; await updateSyncBar(); }
+}
+
+/* Queue-first save: always stored locally first, then flushed when online.
+ * In test mode the row stays in the local outbox only (testOnly: true). */
+async function saveQueued(table, payload, photoBlob) {
+  await outboxAdd(table, payload, photoBlob, testMode);
+  if (!testMode && navigator.onLine) flushOutbox().catch(() => {});
+}
+
+async function updateSyncBar() {
+  const bar = $('syncbar'); if (!bar) return;
+  const n = await outboxCount().catch(() => 0);
+  if (testMode) {
+    bar.classList.remove('online');
+    $('sync-status').textContent = 'Modo prueba · Solo en este teléfono';
+    const badge = $('sync-pending');
+    badge.textContent = `${n} registro(s) local(es)`;
+    badge.className = 'badge warn';
+    return;
+  }
+  bar.classList.toggle('online', navigator.onLine);
+  $('sync-status').textContent = navigator.onLine
+    ? (n ? `Con internet · ${n} pendiente(s) por subir` : 'Con internet · Todo subido')
+    : 'Sin internet · Todo guardado en este teléfono';
+  const badge = $('sync-pending');
+  badge.textContent = `${n} pendiente(s)`;
+  badge.className = 'badge ' + (n ? 'warn' : 'ok');
+}
+window.addEventListener('online', () => { updateSyncBar(); flushOutbox(); });
+window.addEventListener('offline', updateSyncBar);
+setInterval(() => { if (navigator.onLine) flushOutbox(); }, 45000);
+
+/* ---------- Auth ---------- */
+async function loadProfile() {
+  if (!currentUser) return;
+  const { data } = await sb.from('profiles').select('*').eq('id', currentUser.id).maybeSingle();
+  currentProfile = data || null;
+}
+async function showApp() {
+  $('login-view').classList.add('hidden');
+  $('app-view').classList.remove('hidden');
+  $('test-banner').classList.toggle('hidden', !testMode);
+  $('flush-btn').classList.toggle('hidden', testMode);
+  $('logout-btn').textContent = testMode ? 'Salir del modo prueba' : 'Salir';
+  const pill = $('user-pill');
+  pill.style.display = '';
+  pill.textContent = testMode ? 'Prueba · Modo prueba' : (currentProfile ? currentProfile.full_name : (currentUser.email || ''));
+  await loadReferenceData();
+  buildSelectors();
+  showView('hoy');
+  await loadHoy();
+  await updateSyncBar();
+  subscribeRealtime();
+  if (navigator.onLine) flushOutbox();
+}
+function showLogin() {
+  $('login-view').classList.remove('hidden');
+  $('app-view').classList.add('hidden');
+  $('test-banner').classList.add('hidden');
+}
+/* Test mode: enter as a local user "Prueba", no Supabase Auth at all. */
+async function enterTestMode() {
+  testMode = true;
+  currentUser = TEST_USER;
+  currentProfile = TEST_PROFILE;
+  try { localStorage.setItem(TEST_MODE_KEY, '1'); } catch (e) { /* private mode */ }
+  showApp();
+}
+async function exitTestMode() {
+  testMode = false;
+  currentUser = null;
+  currentProfile = null;
+  try { localStorage.removeItem(TEST_MODE_KEY); } catch (e) { /* private mode */ }
+  showLogin();
+}
+$('test-mode-btn').addEventListener('click', enterTestMode);
+$('exit-test-btn').addEventListener('click', exitTestMode);
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('login-error'); err.classList.add('hidden');
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: $('login-email').value.trim(), password: $('login-password').value,
+  });
+  if (error) { err.textContent = 'No se pudo entrar: ' + error.message; err.classList.remove('hidden'); return; }
+  currentUser = data.user;
+  await loadProfile();
+  showApp();
+});
+$('logout-btn').addEventListener('click', async () => {
+  if (testMode) { await exitTestMode(); return; }
+  await sb.auth.signOut(); currentUser = null; currentProfile = null; showLogin();
+});
+sb.auth.onAuthStateChange(async (_ev, session) => {
+  if (session && !currentUser) { currentUser = session.user; await loadProfile(); showApp(); }
+});
+
+/* ---------- Reference data (Supabase first, hardcoded fallback) ---------- */
+async function loadReferenceData() {
+  if (testMode) return; // test mode: no Supabase calls at all — use the hardcoded fallback
+  try {
+    const { data: ing } = await sb.from('ingenios').select('id,name,tandem,molinos').order('name');
+    if (ing && ing.length) ingeniosFromDb = ing;
+  } catch (e) { /* tables not applied yet — use fallback */ }
+  try {
+    const { data: den } = await sb.from('density_settings').select('lubricant,density');
+    if (den && den.length) den.forEach((d) => { densities[d.lubricant] = Number(d.density); });
+  } catch (e) { /* fallback densities above */ }
+}
+function ingenioIdByKey(key) {
+  if (!ingeniosFromDb) return null;
+  const row = ingeniosFromDb.find((r) => ingenioKey({ name: r.name, tandem: r.tandem }) === key);
+  return row ? row.id : null;
+}
+function ingenioIdByName(name, tandem) {
+  if (!ingeniosFromDb) return null;
+  const row = ingeniosFromDb.find((r) => r.name === name && (r.tandem || null) === (tandem || null));
+  return row ? row.id : null;
+}
+
+/* ---------- Navigation ---------- */
+function showView(name) {
+  document.querySelectorAll('#nav button[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  document.querySelectorAll('section.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + name));
+  if (name === 'hoy') loadHoy();
+  if (name === 'historial') loadHistorial();
+  if (name === 'anomalias') loadAnomalias();
+  if (name === 'consumos') loadConsumos();
+  if (name === 'reporte') loadReporte();
+  if (name === 'checador') loadChecador();
+}
+document.querySelectorAll('#nav button[data-view]').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+
+function fillSelect(el, items, placeholder) {
+  el.innerHTML = '';
+  if (placeholder) { const o = document.createElement('option'); o.value = ''; o.textContent = placeholder; el.appendChild(o); }
+  items.forEach((it) => { const o = document.createElement('option'); o.value = it.value ?? it; o.textContent = it.label ?? it; el.appendChild(o); });
+}
+function buildSelectors() {
+  const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: ingenioKey(i) }));
+  fillSelect($('reg-ingenio'), ingItems, 'Elige el ingenio');
+  fillSelect($('an-ingenio'), ingItems, 'Elige el ingenio');
+  fillSelect($('tk-ingenio'), ingItems, 'Elige el ingenio');
+  fillSelect($('rep-ingenio'), ingItems);
+  fillSelect($('hist-ingenio'), [{ value: '', label: 'Todos' }, ...ingItems]);
+  // In test mode the test user "Prueba" is selectable from the same technician list.
+  const checadorNames = testMode ? ['Prueba', ...TECNICOS_CHECADOR] : TECNICOS_CHECADOR;
+  fillSelect($('chk-tecnico'), checadorNames, 'Elige el técnico');
+  if (testMode) $('chk-tecnico').value = 'Prueba';
+  const datalistNames = testMode ? ['Prueba', ...TECNICOS_TODOS] : TECNICOS_TODOS;
+  $('tecnicos-list').innerHTML = datalistNames.map((t) => `<option value="${esc(t)}">`).join('');
+  $('reg-fecha').value = todayMX();
+  $('hoy-fecha').textContent = todayMX();
+  // Densities in the UI reflect density_settings when loaded.
+  const setDen = (selId, inputId, lub) => {
+    const v = densities[lub]; if (v) $(inputId).value = v;
+  };
+  setDen('tk-lub-ch', 'tk-den-ch', 'Viscopren');
+  updatePumpOptions();
+  buildTempGrid();
+}
+$('reg-ingenio').addEventListener('change', () => {
+  const ing = INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
+  $('reg-tandem-wrap').classList.toggle('hidden', !(ing && ing.name === 'Tala'));
+  if (ing) $('reg-tecnico').value = ing.tecnico || '';
+  updatePumpOptions();
+  buildTempGrid();
+});
+$('reg-tandem').addEventListener('change', () => {
+  const t = $('reg-tandem').value;
+  const ing = INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
+  if (ing) $('reg-tecnico').value = ing.tecnico || '';
+  buildTempGrid();
+});
+function currentIngenio() {
+  const sel = $('reg-ingenio').value;
+  if (!sel) return null;
+  if (sel.startsWith('Tala')) {
+    const t = $('reg-tandem').value || 'A';
+    return INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
+  }
+  return INGENIOS.find((i) => ingenioKey(i) === sel);
+}
+function updatePumpOptions() {
+  const ing = currentIngenio();
+  const pumps = ing && ing.name === 'Pánuco' ? PUMPS_PANUCO : PUMPS_DEFAULT;
+  fillSelect($('reg-bomba'), pumps);
+}
+function buildTempGrid() {
+  const wrap = $('reg-temps'); wrap.innerHTML = '';
+  const ing = currentIngenio();
+  const note = $('reg-temp-note');
+  if (!ing) { note.textContent = 'Elige un ingenio para ver sus chumaceras.'; return; }
+  const n = tempMolinos(ing);
+  if (!n) { note.textContent = `En ${esc(ingenioKey(ing))} no se capturan temperaturas en la app (solo Pánuco, Ameca, San Nicolás y Tala).`; return; }
+  note.textContent = `${n} molinos · 5 posiciones × Lado Libre / Lado Cople.`;
+  for (let m = 1; m <= n; m++) {
+    for (const pos of POSITIONS) {
+      for (const side of ['Libre', 'Cople']) {
+        const div = document.createElement('div');
+        div.className = 'temp-cell';
+        div.innerHTML = `<label>M${m} · ${pos.label} · ${side}</label><input type="number" step="0.1" data-molino="${m}" data-pos="${pos.db}" data-side="${side}" placeholder="°C">`;
+        wrap.appendChild(div);
+      }
+    }
+  }
+}
+
+/* ---------- Registrar ---------- */
+$('registrar-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const ing = currentIngenio();
+  if (!ing) { showErr('Elige un ingenio.'); return; }
+  const ingenioId = ingenioIdByKey(ingenioKey(ing));
+  const clientUuid = uuid();
+  const capture = {
+    client_uuid: clientUuid,
+    capture_date: $('reg-fecha').value || todayMX(),
+    ingenio_id: ingenioId,
+    zafra: $('reg-zafra').value || ZAFRA,
+    technician_id: currentUser ? currentUser.id : null,
+    technician_name: $('reg-tecnico').value.trim(),
+    farval_pump: $('reg-bomba').value || null,
+    pressure: $('reg-presion').value ? Number($('reg-presion').value) : null,
+    work_cycles: $('reg-ciclos').value || null,
+    work_minutes: $('reg-trabajo').value ? Number($('reg-trabajo').value) : null,
+    rest_minutes: $('reg-descanso').value ? Number($('reg-descanso').value) : null,
+    cooling_ok: !$('ck-enfriamiento').checked,
+    dosifier_ok: !$('ck-dosificador').checked,
+    juice_contamination: $('ck-jugo').checked,
+    leaks: $('ck-fuga').checked,
+    corona_contamination: $('ck-corona').checked,
+    mechanical_ok: !$('ck-mecanico').checked,
+    consumption_day_kg: $('reg-consumo-dia').value ? Number($('reg-consumo-dia').value) : null,
+    consumption_previous_day_kg: $('reg-consumo-ant').value ? Number($('reg-consumo-ant').value) : null,
+    notes: $('reg-notas').value.trim() || null,
+  };
+  // If ingenio_id is null (schema not applied / no DB rows yet) the
+  // row cannot be inserted in Supabase yet — it stays in the outbox
+  // and the flush will fail until the schema is applied. Keep the
+  // local copy anyway and tell the user.
+  await saveQueued('captures', capture);
+  // Temperature lines (only those with a value).
+  const temps = [];
+  document.querySelectorAll('#reg-temps input').forEach((inp) => {
+    if (inp.value === '') return;
+    temps.push({
+      client_uuid: uuid(), capture_id: null, // linked after the capture exists; see note in README
+      capture_date: capture.capture_date, ingenio_id: ingenioId, zafra: capture.zafra,
+      technician_id: capture.technician_id, molino: Number(inp.dataset.molino),
+      position: inp.dataset.pos, side: inp.dataset.side, temperature_c: Number(inp.value),
+    });
+  });
+  for (const t of temps) await saveQueued('temperature_readings', t);
+  $('sync-msg').textContent = ingenioId
+    ? 'Registro guardado. Se sube solo cuando hay internet.'
+    : 'Guardado en este teléfono. Falta aplicar el esquema en Supabase para que se suba (ver README).';
+  e.target.reset(); $('reg-fecha').value = todayMX(); $('reg-zafra').value = ZAFRA;
+  buildTempGrid(); updatePumpOptions(); await updateSyncBar();
+});
+
+/* ---------- Hoy / Historial ---------- */
+async function loadHoy() {
+  $('hoy-fecha').textContent = todayMX();
+  if (testMode) {
+    // Local only: counts come from the outbox, no Supabase calls.
+    const today = todayMX();
+    const caps = (await localRows('captures')).map((i) => i.payload).filter((c) => c.capture_date === today);
+    const anoms = (await localRows('anomalies')).map((i) => i.payload).filter((a) => a.status === 'abierta');
+    const temps = (await localRows('temperature_readings')).map((i) => i.payload).filter((t) => t.capture_date === today);
+    const maxT = temps.length ? Math.max(...temps.map((t) => Number(t.temperature_c))) : null;
+    $('hoy-resumen').innerHTML = `<p>Registros hoy: <strong>${caps.length}</strong> · Anomalías abiertas: <strong>${anoms.length}</strong> · Temp. máxima hoy: <strong>${maxT === null ? '—' : maxT + ' °C'}</strong></p><p class="muted small">Modo prueba — solo datos de este teléfono.</p>`;
+    $('hoy-ingenios').textContent = caps.length ? [...new Set(caps.map((c) => c.technician_name || 'Prueba'))].join(', ') : 'Aún no hay registros hoy.';
+    $('hoy-anomalias').innerHTML = anoms.length
+      ? anoms.map((a) => `<div class="list-item"><strong>${esc(a.title)}</strong></div>`).join('')
+      : 'Sin anomalías abiertas.';
+    return;
+  }
+  try {
+    const today = todayMX();
+    const { data: caps } = await sb.from('captures').select('id,ingenio_id,technician_name').eq('capture_date', today).limit(100);
+    const { data: anoms } = await sb.from('anomalies').select('id,title,ingenio_id').eq('status', 'abierta').limit(50);
+    const { data: temps } = await sb.from('temperature_readings').select('temperature_c').eq('capture_date', today).limit(1000);
+    const maxT = temps && temps.length ? Math.max(...temps.map((t) => Number(t.temperature_c))) : null;
+    $('hoy-resumen').innerHTML = `<p>Registros hoy: <strong>${caps ? caps.length : 0}</strong> · Anomalías abiertas: <strong>${anoms ? anoms.length : 0}</strong> · Temp. máxima hoy: <strong>${maxT === null ? '—' : maxT + ' °C'}</strong></p>`;
+    $('hoy-ingenios').textContent = caps && caps.length ? [...new Set(caps.map((c) => c.technician_name || c.ingenio_id))].join(', ') : 'Aún no hay registros hoy.';
+    $('hoy-anomalias').innerHTML = anoms && anoms.length
+      ? anoms.map((a) => `<div class="list-item"><strong>${esc(a.title)}</strong></div>`).join('')
+      : 'Sin anomalías abiertas.';
+  } catch (e) {
+    $('hoy-resumen').textContent = 'Sin conexión a Supabase (¿esquema aún no aplicado?). Los datos guardados en el teléfono se subirán al volver internet.';
+  }
+}
+async function loadHistorial() {
+  const list = $('hist-list'); list.textContent = 'Cargando…';
+  if (testMode) {
+    // Local only: the outbox is the history in test mode.
+    let rows = (await localRows('captures')).map((i) => i.payload);
+    if ($('hist-fecha').value) rows = rows.filter((c) => c.capture_date === $('hist-fecha').value);
+    rows.sort((a, b) => String(b.capture_date).localeCompare(String(a.capture_date)));
+    list.innerHTML = rows.length
+      ? rows.map((c) => `<div class="list-item"><strong>${esc(c.capture_date)}</strong> · ${esc(c.technician_name || '')} · Bomba: ${esc(c.farval_pump || '—')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg</div>`).join('')
+      : 'Sin registros para ese filtro.';
+    return;
+  }
+  try {
+    let q = sb.from('captures').select('id,capture_date,technician_name,farval_pump,consumption_day_kg,created_at').order('capture_date', { ascending: false }).limit(100);
+    if ($('hist-fecha').value) q = q.eq('capture_date', $('hist-fecha').value);
+    const { data, error } = await q;
+    if (error) throw error;
+    list.innerHTML = data && data.length
+      ? data.map((c) => `<div class="list-item"><strong>${esc(c.capture_date)}</strong> · ${esc(c.technician_name || '')} · Bomba: ${esc(c.farval_pump || '—')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg</div>`).join('')
+      : 'Sin registros para ese filtro.';
+  } catch (e) { list.textContent = 'No se pudo cargar el historial: ' + (e.message || e); }
+}
+$('hist-reload').addEventListener('click', loadHistorial);
+
+/* ---------- Realtime (refresh signal only; sync is the outbox) ---------- */
+let realtimeOn = false;
+function subscribeRealtime() {
+  if (testMode) return; // test mode: no Supabase calls at all
+  if (realtimeOn) return; realtimeOn = true;
+  ['captures', 'temperature_readings', 'anomalies', 'tank_logs', 'checkins', 'stock_movements'].forEach((table) => {
+    sb.channel('laapsa-' + table).on('postgres_changes', { event: '*', schema: 'public', table }, () => {
+      loadHoy(); loadHistorial(); loadChecador();
+    }).subscribe();
+  });
+}
+
+/* ---------- Anomalías ---------- */
+let anomalyPhotoBlob = null;
+$('an-foto-btn').addEventListener('click', () => $('an-foto').click());
+$('an-foto-sys').addEventListener('click', () => { const i = $('an-foto'); i.removeAttribute('capture'); i.click(); });
+$('an-foto').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  anomalyPhotoBlob = await compressImage(file);
+  const prev = $('an-foto-preview');
+  prev.src = URL.createObjectURL(anomalyPhotoBlob); prev.classList.remove('hidden');
+});
+async function compressImage(file) {
+  // Downscale to max 1280 px, JPEG ~0.8 — keeps the 1 GB Storage budget usable.
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return await new Promise((res) => canvas.toBlob((b) => res(b || file), 'image/jpeg', 0.8));
+  } catch (e) { return file; }
+}
+$('anomalia-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const sel = $('an-ingenio').value;
+  const ing = INGENIOS.find((i) => ingenioKey(i) === sel);
+  const row = {
+    client_uuid: uuid(), anomaly_date: todayMX(),
+    ingenio_id: ing ? ingenioIdByKey(ingenioKey(ing)) : null, zafra: ZAFRA,
+    title: $('an-titulo').value.trim(), description: $('an-desc').value.trim() || null,
+    photo_path: null, reported_by: currentUser ? currentUser.id : null,
+    reported_by_name: currentProfile ? currentProfile.full_name : null,
+    responsible: $('an-resp').value.trim() || null, status: 'abierta',
+    commitment_date: $('an-compromiso').value || null,
+  };
+  await saveQueued('anomalies', row, anomalyPhotoBlob);
+  anomalyPhotoBlob = null; $('an-foto-preview').classList.add('hidden'); $('an-foto').value = '';
+  e.target.reset(); await loadAnomalias(); await updateSyncBar();
+});
+async function loadAnomalias() {
+  const list = $('anomalias-list'); list.textContent = 'Cargando…';
+  if (testMode) {
+    // Local only: anomalies live in the outbox; closing updates the local row.
+    const items = (await localRows('anomalies')).sort((a, b) => String(b.payload.anomaly_date).localeCompare(String(a.payload.anomaly_date)));
+    list.innerHTML = items.length ? items.map((it) => {
+      const a = it.payload;
+      return `<div class="list-item"><strong>${esc(a.title)}</strong> <span class="badge ${a.status === 'abierta' ? 'bad' : 'ok'}">${esc(a.status)}</span>
+      <div class="muted small">${esc(a.anomaly_date)} · Compromiso: ${esc(a.commitment_date || '—')}</div>
+      <div>${esc(a.description || '')}</div>
+      ${a.status !== 'cerrada' ? `<button class="btn btn-ghost" type="button" data-close-test="${it.id}">Cerrar anomalía</button>` : ''}
+      </div>`;
+    }).join('') : 'Sin anomalías.';
+    list.querySelectorAll('[data-close-test]').forEach((b) => b.addEventListener('click', async () => {
+      await outboxUpdate(b.dataset.closeTest, { status: 'cerrada', closure_date: todayMX() });
+      loadAnomalias();
+    }));
+    return;
+  }
+  try {
+    const { data, error } = await sb.from('anomalies').select('id,title,description,status,commitment_date,anomaly_date').order('anomaly_date', { ascending: false }).limit(100);
+    if (error) throw error;
+    list.innerHTML = data && data.length ? data.map((a) => `
+      <div class="list-item"><strong>${esc(a.title)}</strong> <span class="badge ${a.status === 'abierta' ? 'bad' : 'ok'}">${esc(a.status)}</span>
+      <div class="muted small">${esc(a.anomaly_date)} · Compromiso: ${esc(a.commitment_date || '—')}</div>
+      <div>${esc(a.description || '')}</div>
+      ${a.status !== 'cerrada' ? `<button class="btn btn-ghost" type="button" data-close="${a.id}">Cerrar anomalía</button>` : ''}
+      </div>`).join('') : 'Sin anomalías.';
+    list.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', async () => {
+      // Closing needs a closure_date (schema CHECK). Never delete.
+      const { error } = await sb.from('anomalies').update({ status: 'cerrada', closure_date: todayMX() }).eq('id', b.dataset.close);
+      if (error) showErr('No se pudo cerrar: ' + error.message); else loadAnomalias();
+    }));
+  } catch (e) { list.textContent = 'No se pudo cargar: ' + (e.message || e); }
+}
+
+/* ---------- Consumos y stock ---------- */
+function calcKg(radiusCm, deltaCm, density) {
+  return Math.PI * radiusCm * radiusCm * deltaCm / 1000 * density;
+}
+/* kg for a tank_log row. In Supabase consumption_kg is a generated
+ * column; local (test-mode) rows only carry the inputs, so compute it. */
+function tankKgFromRow(t) {
+  if (t.consumption_kg != null) return Number(t.consumption_kg);
+  return Math.PI * Number(t.radius_cm) * Number(t.radius_cm)
+    * (Number(t.vacuum_start_cm) - Number(t.vacuum_end_cm)) / 1000 * Number(t.density_used);
+}
+function bindTankCalc(prefix, radius) {
+  const update = () => {
+    const ayer = parseFloat($(`tk-vac-ayer-${prefix}`).value);
+    const hoy = parseFloat($(`tk-vac-hoy-${prefix}`).value);
+    const den = parseFloat($(`tk-den-${prefix}`).value) || 0;
+    const horas = parseFloat($(`tk-horas-${prefix}`).value) || 24;
+    const out = $(`tk-result-${prefix}`);
+    if (isNaN(ayer) || isNaN(hoy) || !den) { out.textContent = '—'; return; }
+    const delta = hoy - ayer;
+    const kg = calcKg(radius, delta, den);
+    const kg24 = horas ? kg / horas * 24 : kg;
+    out.textContent = `Δ ${delta.toFixed(2)} cm · ${kg.toFixed(2)} kg` + (horas !== 24 ? ` · ${kg24.toFixed(2)} kg / 24 h` : '');
+  };
+  ['tk-vac-ayer-', 'tk-vac-hoy-', 'tk-den-', 'tk-horas-'].forEach((p) => $(p + prefix).addEventListener('input', update));
+  return update;
+}
+bindTankCalc('ch', 23);
+bindTankCalc('co', 28.8);
+$('tk-lub-ch').addEventListener('change', () => { $('tk-den-ch').value = densities[$('tk-lub-ch').value] ?? ''; });
+$('tk-lub-co').addEventListener('change', () => { $('tk-den-co').value = densities[$('tk-lub-co').value] ?? ''; });
+
+async function saveTank(prefix, circuit, tankKind, radius) {
+  const sel = $('tk-ingenio').value;
+  const ing = INGENIOS.find((i) => ingenioKey(i) === sel);
+  const ayer = parseFloat($(`tk-vac-ayer-${prefix}`).value);
+  const hoy = parseFloat($(`tk-vac-hoy-${prefix}`).value);
+  const den = parseFloat($(`tk-den-${prefix}`).value);
+  const horas = parseFloat($(`tk-horas-${prefix}`).value) || 24;
+  if (isNaN(ayer) || isNaN(hoy) || !den) { showErr('Faltan el vacío de ayer, el de hoy o la densidad.'); return; }
+  const delta = hoy - ayer;
+  const kg = calcKg(radius, delta, den);
+  // Schema: delta_cm is generated as vacuum_start - vacuum_end.
+  // Store start = hoy, end = ayer so the stored delta is hoy - ayer.
+  const row = {
+    client_uuid: uuid(), log_date: todayMX(),
+    ingenio_id: ing ? ingenioIdByKey(ingenioKey(ing)) : null, zafra: ZAFRA,
+    technician_id: currentUser ? currentUser.id : null, tank_kind: tankKind, circuit,
+    lubricant: $(`tk-lub-${prefix}`).value, density_used: den, radius_cm: radius,
+    vacuum_start_cm: hoy, vacuum_end_cm: ayer,
+    hours_measured: horas, consumption_24h_kg: kg / horas * 24,
+  };
+  await saveQueued('tank_logs', row);
+  const lleg = Number($(`tk-llegaron-${prefix}`).value || 0);
+  const sac = Number($(`tk-sacaron-${prefix}`).value || 0);
+  for (const [type, drums, signed] of [['llegada', lleg, lleg], ['salida_almacen', sac, -sac]]) {
+    if (!drums) continue;
+    await saveQueued('stock_movements', {
+      client_uuid: uuid(), movement_date: todayMX(),
+      ingenio_id: row.ingenio_id, lubricant: row.lubricant, movement_type: type,
+      drums, signed_drums: signed, recorded_by: row.technician_id,
+      recorded_by_name: currentProfile ? currentProfile.full_name : null,
+    });
+  }
+  $('sync-msg').textContent = `Consumo ${circuit}: ${kg.toFixed(2)} kg guardado.`;
+  await loadConsumos();
+}
+$('tk-guardar-ch').addEventListener('click', () => saveTank('ch', 'Chumaceras', 'Farval', 23));
+$('tk-guardar-co').addEventListener('click', () => saveTank('co', 'Coronas', 'Tambo', 28.8));
+async function loadConsumos() {
+  if (testMode) {
+    // Local only: tank logs + stock movements from the outbox.
+    const tanks = (await localRows('tank_logs')).map((i) => i.payload).sort((a, b) => String(b.log_date).localeCompare(String(a.log_date))).slice(0, 20);
+    $('tk-historial').innerHTML = tanks.length
+      ? tanks.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${tankKgFromRow(t).toFixed(2)} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
+      : 'Sin registros de consumo aún.';
+    const movs = (await localRows('stock_movements')).map((i) => i.payload);
+    const byLub = {};
+    movs.forEach((m) => { byLub[m.lubricant] = (byLub[m.lubricant] || 0) + (Number(m.signed_drums) || 0); });
+    const txt = Object.keys(byLub).length ? Object.entries(byLub).map(([l, d]) => `${esc(l)}: ${d} tambos (local)`).join(' · ') : 'Stock sin registrar aún (modo prueba).';
+    $('tk-stock-ch').textContent = txt; $('tk-stock-co').textContent = txt;
+    return;
+  }
+  try {
+    const { data } = await sb.from('tank_logs').select('log_date,circuit,lubricant,consumption_kg,consumption_24h_kg').order('log_date', { ascending: false }).limit(20);
+    $('tk-historial').innerHTML = data && data.length
+      ? data.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${t.consumption_kg ?? '—'} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
+      : 'Sin registros de consumo aún.';
+    const { data: stock } = await sb.from('stock_items').select('lubricant,drums_on_hand');
+    const txt = stock && stock.length ? stock.map((s) => `${esc(s.lubricant)}: ${s.drums_on_hand} tambos`).join(' · ') : 'Stock sin registrar en Supabase aún.';
+    $('tk-stock-ch').textContent = txt; $('tk-stock-co').textContent = txt;
+  } catch (e) { $('tk-historial').textContent = 'No se pudo cargar: ' + (e.message || e); }
+}
+
+/* ---------- Reporte ---------- */
+$('rep-build').addEventListener('click', loadReporte);
+async function loadReporte() {
+  const out = $('rep-out'); out.textContent = 'Generando…';
+  if (testMode) {
+    // Local only: sums computed from the outbox.
+    const ing = $('rep-ingenio').value;
+    const zafra = $('rep-zafra').value || ZAFRA;
+    const caps = (await localRows('captures')).map((i) => i.payload).filter((c) => c.zafra === zafra);
+    const tanks = (await localRows('tank_logs')).map((i) => i.payload).filter((t) => t.zafra === zafra);
+    const anoms = (await localRows('anomalies')).map((i) => i.payload).filter((a) => a.zafra === zafra);
+    const sum = (rows, key) => rows.reduce((a, r) => a + (Number(r[key]) || 0), 0);
+    const sumTankKg = (rows) => rows.reduce((a, r) => a + tankKgFromRow(r), 0);
+    out.innerHTML = `<table>
+      <tr><th>Ingenio</th><td>${esc(ing || 'Todos')}</td></tr>
+      <tr><th>Zafra</th><td>${esc(zafra)}</td></tr>
+      <tr><th>Registros (capturas)</th><td>${caps.length}</td></tr>
+      <tr><th>Consumo chumaceras (kg)</th><td>${sumTankKg(tanks.filter((t) => t.circuit === 'Chumaceras')).toFixed(2)}</td></tr>
+      <tr><th>Consumo coronas (kg)</th><td>${sumTankKg(tanks.filter((t) => t.circuit === 'Coronas')).toFixed(2)}</td></tr>
+      <tr><th>Anomalías abiertas</th><td>${anoms.filter((a) => a.status === 'abierta').length} de ${anoms.length}</td></tr>
+    </table><p class="muted small">Modo prueba — reporte generado solo con los datos de este teléfono.</p>`;
+    return;
+  }
+  try {
+    const ing = $('rep-ingenio').value;
+    const zafra = $('rep-zafra').value || ZAFRA;
+    const { data: caps } = await sb.from('captures').select('id,capture_date,technician_name,consumption_day_kg').eq('zafra', zafra).limit(1000);
+    const { data: tanks } = await sb.from('tank_logs').select('circuit,consumption_kg').eq('zafra', zafra).limit(1000);
+    const { data: anoms } = await sb.from('anomalies').select('id,status').eq('zafra', zafra).limit(1000);
+    const sum = (rows, key) => (rows || []).reduce((a, r) => a + (Number(r[key]) || 0), 0);
+    out.innerHTML = `<table>
+      <tr><th>Ingenio</th><td>${esc(ing || 'Todos')}</td></tr>
+      <tr><th>Zafra</th><td>${esc(zafra)}</td></tr>
+      <tr><th>Registros (capturas)</th><td>${caps ? caps.length : 0}</td></tr>
+      <tr><th>Consumo chumaceras (kg)</th><td>${sum((tanks || []).filter((t) => t.circuit === 'Chumaceras'), 'consumption_kg').toFixed(2)}</td></tr>
+      <tr><th>Consumo coronas (kg)</th><td>${sum((tanks || []).filter((t) => t.circuit === 'Coronas'), 'consumption_kg').toFixed(2)}</td></tr>
+      <tr><th>Anomalías abiertas</th><td>${(anoms || []).filter((a) => a.status === 'abierta').length} de ${anoms ? anoms.length : 0}</td></tr>
+    </table><p class="muted small">Reporte generado desde Supabase. Para el reporte final por ingenio, filtra por ingenio y usa Imprimir.</p>`;
+  } catch (e) { out.textContent = 'No se pudo generar: ' + (e.message || e); }
+}
+
+/* ---------- Checador ---------- */
+function getGPS() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('Este teléfono no tiene GPS disponible.'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
+      (e) => reject(new Error('No se pudo obtener el GPS: ' + e.message + '. Activa la ubicación y da permiso a la app.')),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+}
+async function reversePlace(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`, { headers: { Accept: 'application/json' } });
+    const j = await r.json();
+    return j.display_name || `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+  } catch (e) { return `${lat.toFixed(6)}, ${lng.toFixed(6)}`; }
+}
+async function doCheckin(type) {
+  const tech = $('chk-tecnico').value;
+  if (!tech) { showErr('Elige el técnico que checa.'); return; }
+  const st = $('chk-status'); st.classList.remove('hidden'); st.textContent = 'Obteniendo GPS…';
+  let gps;
+  try { gps = await getGPS(); } catch (e) { st.textContent = e.message; return; }
+  const place = await reversePlace(gps.lat, gps.lng);
+  const now = new Date();
+  const row = {
+    user_id: currentUser ? currentUser.id : null,
+    type, latitude: gps.lat, longitude: gps.lng, accuracy_m: gps.accuracy,
+    recorded_at: now.toISOString(), device_info: navigator.userAgent.slice(0, 200),
+    note: `${tech} · ${place}`,
+  };
+  // RLS requires user_id = auth.uid(). The dropdown names the person
+  // checking in; the row is owned by the logged-in account. In the
+  // 10-user rollout each technician logs in with their own account,
+  // so user_id matches the person in the dropdown.
+  await saveQueued('checkins', row);
+  st.textContent = `${type === 'entrada' ? 'Entrada' : 'Salida'} registrada: ${tech} · ${now.toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })} · ${place} (±${Math.round(gps.accuracy)} m)`;
+  $('chk-last').textContent = st.textContent;
+  await loadChecador();
+}
+$('chk-entrada').addEventListener('click', () => doCheckin('entrada'));
+$('chk-salida').addEventListener('click', () => doCheckin('salida'));
+
+async function fetchAllCheckins() {
+  // Paginate (range) so Historial is the whole zafra, not a 200-row cap.
+  const all = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await sb.from('checkins').select('id,user_id,type,latitude,longitude,accuracy_m,recorded_at,note').order('recorded_at', { ascending: false }).range(from, from + PAGE - 1);
+    if (error) throw error;
+    if (!data || !data.length) break;
+    all.push(...data);
+    if (data.length < PAGE) break;
+  }
+  return all;
+}
+async function loadChecador() {
+  try {
+    // In test mode there is no Supabase read at all — the outbox is the whole history.
+    const rows = testMode ? [] : await fetchAllCheckins();
+    // Merge pending (not yet synced) check-ins so the daily list is honest offline.
+    const pending = (await outboxAll()).filter((i) => i.table === 'checkins').map((i) => ({ ...i.payload, _pending: true }));
+    const all = [...pending, ...rows];
+    const today = todayMX();
+    const isToday = (r) => new Date(r.recorded_at).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === today;
+    const renderDay = (list) => list.length ? list.map((r) => {
+      const tech = (r.note || '').split(' · ')[0] || r.user_id;
+      return `<div class="list-item"><strong>${esc(tech)}</strong> · ${r.type === 'entrada' ? 'Entrada' : 'Salida'} · ${new Date(r.recorded_at).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City' })}<div class="muted small">${esc((r.note || '').split(' · ').slice(1).join(' · ') || `${r.latitude}, ${r.longitude}`)} · ±${r.accuracy_m ? Math.round(r.accuracy_m) : '—'} m${r._pending ? ' · <span class="badge warn">pendiente de subir</span>' : ''}</div></div>`;
+    }).join('') : 'Nadie ha checado hoy aún.';
+    $('chk-hoy').innerHTML = renderDay(all.filter(isToday));
+    $('chk-historial').innerHTML = `<p class="muted">Total de chequeos en la zafra: <strong>${all.length}</strong></p>` + renderDay(all.slice(0, 200));
+  } catch (e) {
+    $('chk-hoy').textContent = 'No se pudo cargar: ' + (e.message || e);
+    $('chk-historial').textContent = 'Historial no disponible hasta aplicar el esquema en Supabase.';
+  }
+}
+
+/* ---------- Export CSV (Excel lo abre como tabla) ---------- */
+function csvEscape(v) { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function downloadCSV(name, rows) {
+  if (!rows.length) { showErr('No hay datos para exportar.'); return; }
+  const head = Object.keys(rows[0]);
+  const csv = [head.join(','), ...rows.map((r) => head.map((h) => csvEscape(r[h])).join(','))].join('\n');
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+}
+$('export-btn').addEventListener('click', async () => {
+  if (testMode) {
+    // Local only: export the captures saved on this phone.
+    const caps = (await localRows('captures')).map((i) => i.payload);
+    downloadCSV(`laapsa-registros-prueba-${todayMX()}.csv`, caps);
+    return;
+  }
+  try {
+    const { data: caps } = await sb.from('captures').select('*').limit(1000);
+    downloadCSV(`laapsa-registros-${todayMX()}.csv`, caps || []);
+  } catch (e) { showErr('Exportar falló: ' + (e.message || e) + '. Revisa la conexión y que el esquema esté aplicado.'); }
+});
+$('flush-btn').addEventListener('click', async () => {
+  if (testMode) { $('sync-msg').textContent = 'Modo prueba: nada se sube a Supabase. Los datos quedan en este teléfono.'; return; }
+  $('sync-msg').textContent = 'Subiendo pendientes…'; await flushOutbox(); $('sync-msg').textContent = 'Sincronización intentada.'; loadHoy(); });
+
+/* ---------- PWA install prompt ---------- */
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault(); deferredPrompt = e;
+  $('install-btn').classList.remove('hidden');
+});
+$('install-btn').addEventListener('click', async () => {
+  if (!deferredPrompt) { $('install-hint').classList.remove('hidden'); return; }
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null; $('install-btn').classList.add('hidden');
+});
+if (!('serviceWorker' in navigator)) $('install-hint').classList.remove('hidden');
+
+/* ---------- Boot ---------- */
+(async () => {
+  await updateSyncBar();
+  let restoredTest = false;
+  try { restoredTest = localStorage.getItem(TEST_MODE_KEY) === '1'; } catch (e) { /* private mode */ }
+  if (restoredTest) { await enterTestMode(); return; }
+  const { data } = await sb.auth.getSession();
+  if (data && data.session) { currentUser = data.session.user; await loadProfile(); showApp(); }
+  else showLogin();
+})();

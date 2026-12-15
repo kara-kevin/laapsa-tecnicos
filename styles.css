@@ -1,0 +1,70 @@
+/* LAAPSA Servicio Tecnico — styles. Blue #003E7E, yellow #FDB813. */
+:root{--blue:#003E7E;--blue-dark:#002a56;--yellow:#FDB813;--bg:#f2f5f8;--card:#fff;--ink:#17222e;--muted:#5b6b7a;--line:#d7dee6;--ok:#1b7a3d;--warn:#9a6b00;--bad:#b3261e}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
+.topbar{background:var(--blue);color:#fff;border-bottom:4px solid var(--yellow)}
+.topbar-inner{max-width:960px;margin:0 auto;padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.logo{height:44px;width:auto;background:#fff;border-radius:6px;padding:2px 6px}
+.topbar h1{font-size:20px;margin:0;letter-spacing:.5px;line-height:1.1}
+.topbar .sub{font-size:13px;opacity:.92}
+.pill{margin-left:auto;background:var(--yellow);color:#17222e;font-weight:700;font-size:12px;padding:4px 10px;border-radius:999px}
+.nav{background:var(--blue);position:sticky;top:0;z-index:20;overflow-x:auto;border-bottom:3px solid var(--yellow)}
+.nav-inner{max-width:960px;margin:0 auto;display:flex;gap:2px;padding:0 8px}
+.nav button{background:transparent;border:0;color:#dbe7f3;padding:12px 12px;font-size:15px;font-weight:600;cursor:pointer;white-space:nowrap;border-bottom:3px solid transparent}
+.nav button.active{color:#fff;border-bottom-color:var(--yellow)}
+main{max-width:960px;margin:0 auto;padding:14px 14px 48px}
+section.view{display:none}
+section.view.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 14px}
+.card h2{margin:0 0 8px;font-size:18px;color:var(--blue)}
+.card h3{margin:14px 0 6px;font-size:16px;color:var(--blue)}
+.muted{color:var(--muted);font-size:14px}
+.small{font-size:13px}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:16px;background:#fff}
+input[type=file]{padding:6px}
+textarea{min-height:70px;resize:vertical}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+@media(max-width:600px){.grid2,.grid3{grid-template-columns:1fr}}
+.btn{display:inline-block;border:0;border-radius:8px;padding:12px 16px;font-size:16px;font-weight:700;cursor:pointer;margin:6px 6px 0 0}
+.btn-primary{background:var(--blue);color:#fff}
+.btn-yellow{background:var(--yellow);color:#17222e}
+.btn-ghost{background:#eef2f6;color:var(--blue);border:1px solid var(--line)}
+.btn-danger{background:var(--bad);color:#fff}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.syncbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#e8f0f8;border:1px solid var(--line);border-left:5px solid var(--blue);border-radius:10px;padding:10px 12px;margin:0 0 14px;font-size:14px}
+.syncbar .dot{width:12px;height:12px;border-radius:50%;background:var(--bad);display:inline-block}
+.syncbar.online .dot{background:var(--ok)}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#eef2f6;color:var(--blue)}
+.badge.warn{background:#fff3cd;color:var(--warn)}
+.badge.ok{background:#dff3e4;color:var(--ok)}
+.badge.bad{background:#fbe4e2;color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:top}
+th{color:var(--blue)}
+.list-item{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0;background:#fff}
+.temp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.temp-cell{border:1px solid var(--line);border-radius:8px;padding:8px}
+.temp-cell label{margin:0 0 4px;font-size:13px}
+.temp-cell input{padding:8px}
+.checklist label{display:flex;gap:8px;align-items:center;font-weight:500;margin:6px 0}
+.checklist input{width:auto}
+.photo-preview{max-width:100%;border-radius:8px;margin-top:8px}
+.hidden{display:none!important}
+.notice{border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.notice.info{background:#e8f0f8}
+.notice.warn{background:#fff3cd}
+.notice.error{background:#fbe4e2}
+footer{max-width:960px;margin:0 auto;padding:16px 14px 32px;color:var(--muted);font-size:13px;border-top:3px solid var(--blue)}
+footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
+#login-view{max-width:460px;margin:40px auto}
+.login-card{background:#fff;border:1px solid var(--line);border-top:5px solid var(--yellow);border-radius:10px;padding:20px}
+/* Consumo guiado: diálogo paso a paso */
+.cg-fondo{position:fixed;inset:0;background:rgba(10,25,45,.55);z-index:100;display:flex;align-items:flex-end;justify-content:center;padding:12px}
+.cg-dialogo{background:#fff;border-radius:14px;border-top:5px solid var(--yellow);max-width:520px;width:100%;padding:18px;max-height:90vh;overflow:auto}
+.cg-dialogo h3{margin:0 0 10px;color:var(--blue);font-size:19px}
+.cg-cuerpo p{margin:8px 0}
+.cg-botones{display:flex;flex-direction:column;gap:4px;margin-top:14px}
+.cg-botones .btn{width:100%;margin:4px 0 0;padding:14px;font-size:17px}
