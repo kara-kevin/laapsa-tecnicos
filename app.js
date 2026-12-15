@@ -203,8 +203,11 @@ async function sbInsert(table, row) {
 /* Flush the outbox in order. Remove an item only after Supabase confirms it.
  * Test-mode rows (testOnly) are NEVER uploaded — they stay local forever. */
 async function flushOutbox() {
-  if (testMode) return; // test mode: nothing leaves the phone
-  if (flushing) return;
+  const resumen = { subidos: 0, pendientes: 0, error: null };
+  if (testMode) { resumen.error = 'Modo prueba: nada se sube.'; return resumen; }
+  if (!navigator.onLine) { resumen.pendientes = await outboxCount().catch(() => 0); resumen.error = 'Sin internet.'; return resumen; }
+  if (!currentUser) { resumen.pendientes = await outboxCount().catch(() => 0); resumen.error = 'Sin sesión iniciada.'; return resumen; }
+  if (flushing) { resumen.pendientes = await outboxCount().catch(() => 0); resumen.error = 'Ya se está subiendo.'; return resumen; }
   flushing = true;
   try {
     const items = await outboxAll();
@@ -220,20 +223,74 @@ async function flushOutbox() {
         }
         await sbInsert(item.table, payload);
         await outboxRemove(item.id);
+        resumen.subidos++;
+        if (item.table === 'captures') marcarRegistroLocal(payload.client_uuid, 'sincronizado', null);
       } catch (e) {
         console.warn('Flush falló (queda en cola):', item.table, e.message || e);
-        // keep in queue; stop this pass so order is preserved
+        resumen.error = e.message || String(e);
+        if (item.table === 'captures') marcarRegistroLocal(item.payload.client_uuid, 'pendiente', resumen.error);
         break;
       }
     }
-  } finally { flushing = false; await updateSyncBar(); }
+  } finally {
+    flushing = false;
+    resumen.pendientes = (await outboxAll().catch(() => [])).filter((i) => !i.testOnly).length;
+    await updateSyncBar();
+  }
+  return resumen;
+}
+
+/* Historial local permanente: el outbox se vacía al sincronizar, así que
+ * cada Registro del día queda también aquí con su estado. Sin esto, un
+ * registro pendiente (o ya subido pero no visible por red/RLS) no salía
+ * en Historial. */
+const REG_LOCAL_KEY = 'laapsa_registros_locales_v1';
+function registrosLocales() {
+  try { const r = JSON.parse(localStorage.getItem(REG_LOCAL_KEY) || '[]'); return Array.isArray(r) ? r : []; }
+  catch (e) { return []; }
+}
+function guardarRegistrosLocales(rows) {
+  try { localStorage.setItem(REG_LOCAL_KEY, JSON.stringify(rows.slice(0, 300))); return true; }
+  catch (e) { return false; }
+}
+function agregarRegistroLocal(capture, ingenioNombre) {
+  const rows = registrosLocales().filter((r) => r.client_uuid !== capture.client_uuid);
+  rows.unshift({
+    client_uuid: capture.client_uuid, capture_date: capture.capture_date,
+    ingenio: ingenioNombre || '', ingenio_id: capture.ingenio_id || null,
+    technician_name: capture.technician_name || '', farval_pump: capture.farval_pump || null,
+    consumption_day_kg: capture.consumption_day_kg ?? null,
+    estado: testMode ? 'local' : 'pendiente', error: null,
+    guardadoAt: new Date().toISOString(),
+  });
+  return guardarRegistrosLocales(rows);
+}
+function marcarRegistroLocal(clientUuid, estado, error) {
+  if (!clientUuid) return;
+  const rows = registrosLocales();
+  const r = rows.find((x) => x.client_uuid === clientUuid);
+  if (r) { r.estado = estado; r.error = error || null; guardarRegistrosLocales(rows); }
+}
+async function subirAhora() {
+  const msgs = [$('sync-msg'), $('hist-sync-msg'), $('rd-sync-msg')].filter(Boolean);
+  const decir = (t) => msgs.forEach((m) => { m.textContent = t; });
+  if (testMode) { decir('Modo prueba: nada se sube a Supabase. Los datos quedan en este teléfono.'); return null; }
+  if (!navigator.onLine) { decir('Sin internet: queda pendiente en este teléfono y se sube solo al volver la conexión.'); return null; }
+  decir('Subiendo pendientes a Supabase…');
+  const r = await flushOutbox();
+  if (r.error && r.pendientes) decir(`No se pudo subir todo: ${r.error} · Quedan ${r.pendientes} pendiente(s) en este teléfono.`);
+  else if (r.pendientes) decir(`Subidos ${r.subidos}. Quedan ${r.pendientes} pendiente(s).`);
+  else decir(r.subidos ? `✅ Subido a Supabase (${r.subidos} registro(s)). Todo sincronizado.` : '✅ Todo sincronizado, no había pendientes.');
+  if ($('view-historial')?.classList.contains('active')) loadHistorial();
+  loadHoy();
+  return r;
 }
 
 /* Queue-first save: always stored locally first, then flushed when online.
  * In test mode the row stays in the local outbox only (testOnly: true). */
 async function saveQueued(table, payload, photoBlob) {
-  await outboxAdd(table, payload, photoBlob, testMode);
-  if (!testMode && navigator.onLine) flushOutbox().catch(() => {});
+  const item = await outboxAdd(table, payload, photoBlob, testMode);
+  return item;
 }
 
 async function updateSyncBar() {
@@ -495,69 +552,88 @@ $('registrar-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const ing = currentIngenio();
   if (!ing) { showErr('Elige un ingenio.'); return; }
-  const ingenioId = ingenioIdByKey(ingenioKey(ing));
-  const clientUuid = uuid();
-  const coronasModo = $('rd-coronas-modo').value;
-  const coronasDetalle = coronasModo === 'tiempo'
-    ? `coronas por tiempo (sin válvulas dosificadoras; bombeo regulado con válvulas de aguja), ` +
-      `trabajo ${tiempoMinutosTexto($('rd-coronas-trabajo').value)}, descanso/paro ${tiempoMinutosTexto($('rd-coronas-descanso').value)}`
-    : `coronas por ciclos (válvulas dosificadoras), ciclos ${$('rd-coronas-ciclos').value || '—'}, ` +
-      `trabajo ${tiempoMinutosTexto($('rd-coronas-trabajo').value)}, descanso/paro ${tiempoMinutosTexto($('rd-coronas-descanso').value)}`;
-  const capture = {
-    client_uuid: clientUuid,
-    capture_date: $('reg-fecha').value || todayMX(),
-    ingenio_id: ingenioId,
-    zafra: $('reg-zafra').value || ZAFRA,
-    technician_id: currentUser ? currentUser.id : null,
-    technician_name: $('reg-tecnico').value.trim(),
-    farval_pump: $('reg-bomba').value || null,
-    pressure: $('reg-presion').value ? Number($('reg-presion').value) : null,
-    work_cycles: $('reg-ciclos').value || null,
-    work_minutes: parseTiempoMinutos($('reg-trabajo').value),
-    rest_minutes: parseTiempoMinutos($('reg-descanso').value),
-    cooling_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('enfriamiento')),
-    dosifier_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('dosificador')),
-    juice_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('jugo'),
-    leaks: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('fuga'),
-    corona_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('corona'),
-    mechanical_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('mecanico')),
-    consumption_day_kg: $('reg-consumo-dia').value ? Number($('reg-consumo-dia').value) : null,
-    // Ya no se captura consumo del día anterior (Kevin, 15/12/2026);
-    // la columna existente se deja en null por compatibilidad.
-    consumption_previous_day_kg: null,
-    notes: [$('reg-notas').value.trim(),
-      `Registro del día: ${coronasDetalle}; ` +
-      `inventario tambos 46K ${$('rd-inv-46k').value || '—'}, NTX ${$('rd-inv-ntx').value || '—'}, 25000 ${$('rd-inv-25000').value || '—'}; ` +
-      `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
-      `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
-      `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`,
-      (typeof rdChecklistResumen === 'function' ? rdChecklistResumen() : ''),
-      (typeof rdTempsNoTomadasResumen === 'function' ? rdTempsNoTomadasResumen() : '')].filter(Boolean).join('\n'),
-  };
-  // If ingenio_id is null (schema not applied / no DB rows yet) the
-  // row cannot be inserted in Supabase yet — it stays in the outbox
-  // and the flush will fail until the schema is applied. Keep the
-  // local copy anyway and tell the user.
-  await saveQueued('captures', capture);
-  // Temperature lines (only those with a value).
-  const temps = [];
-  document.querySelectorAll('#reg-temps input[type="number"]').forEach((inp) => {
-    if (inp.value === '' || inp.disabled) return;
-    temps.push({
-      client_uuid: uuid(), capture_id: null, // linked after the capture exists; see note in README
-      capture_date: capture.capture_date, ingenio_id: ingenioId, zafra: capture.zafra,
-      technician_id: capture.technician_id, molino: Number(inp.dataset.molino),
-      position: inp.dataset.pos, side: inp.dataset.side, temperature_c: Number(inp.value),
+  const btn = $('rd-guardar'); if (btn) btn.disabled = true;
+  try {
+    const ingenioId = ingenioIdByKey(ingenioKey(ing));
+    const clientUuid = uuid();
+    const coronasModo = $('rd-coronas-modo').value;
+    const coronasDetalle = coronasModo === 'tiempo'
+      ? `coronas por tiempo (sin válvulas dosificadoras; bombeo regulado con válvulas de aguja), ` +
+        `trabajo ${tiempoMinutosTexto($('rd-coronas-trabajo').value)}, descanso/paro ${tiempoMinutosTexto($('rd-coronas-descanso').value)}`
+      : `coronas por ciclos (válvulas dosificadoras), ciclos ${$('rd-coronas-ciclos').value || '—'}, ` +
+        `trabajo ${tiempoMinutosTexto($('rd-coronas-trabajo').value)}, descanso/paro ${tiempoMinutosTexto($('rd-coronas-descanso').value)}`;
+    const capture = {
+      client_uuid: clientUuid,
+      capture_date: $('reg-fecha').value || todayMX(),
+      ingenio_id: ingenioId,
+      zafra: $('reg-zafra').value || ZAFRA,
+      technician_id: currentUser ? currentUser.id : null,
+      technician_name: $('reg-tecnico').value.trim(),
+      farval_pump: $('reg-bomba').value || null,
+      pressure: $('reg-presion').value ? Number($('reg-presion').value) : null,
+      work_cycles: $('reg-ciclos').value || null,
+      work_minutes: parseTiempoMinutos($('reg-trabajo').value),
+      rest_minutes: parseTiempoMinutos($('reg-descanso').value),
+      cooling_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('enfriamiento')),
+      dosifier_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('dosificador')),
+      juice_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('jugo'),
+      leaks: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('fuga'),
+      corona_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('corona'),
+      mechanical_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('mecanico')),
+      consumption_day_kg: $('reg-consumo-dia').value ? Number($('reg-consumo-dia').value) : null,
+      consumption_previous_day_kg: null,
+      notes: [$('reg-notas').value.trim(),
+        `Registro del día: ${coronasDetalle}; ` +
+        `inventario tambos 46K ${$('rd-inv-46k').value || '—'}, NTX ${$('rd-inv-ntx').value || '—'}, 25000 ${$('rd-inv-25000').value || '—'}; ` +
+        `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
+        `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
+        `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`,
+        (typeof rdChecklistResumen === 'function' ? rdChecklistResumen() : ''),
+        (typeof rdTempsNoTomadasResumen === 'function' ? rdTempsNoTomadasResumen() : '')].filter(Boolean).join('\n'),
+    };
+    // Primero historial local + cola offline: visible en Historial desde ya.
+    agregarRegistroLocal(capture, ingenioKey(ing));
+    await saveQueued('captures', capture);
+    const temps = [];
+    document.querySelectorAll('#reg-temps input[type="number"]').forEach((inp) => {
+      if (inp.value === '' || inp.disabled) return;
+      temps.push({
+        client_uuid: uuid(), capture_id: null,
+        capture_date: capture.capture_date, ingenio_id: ingenioId, zafra: capture.zafra,
+        technician_id: capture.technician_id, molino: Number(inp.dataset.molino),
+        position: inp.dataset.pos, side: inp.dataset.side, temperature_c: Number(inp.value),
+      });
     });
-  });
-  for (const t of temps) await saveQueued('temperature_readings', t);
-  $('sync-msg').textContent = ingenioId
-    ? 'Registro guardado. Se sube solo cuando hay internet.'
-    : 'Guardado en este teléfono. Falta aplicar el esquema en Supabase para que se suba (ver README).';
-  e.target.reset(); $('reg-fecha').value = todayMX(); $('reg-zafra').value = ZAFRA;
-  buildTempGrid(); updatePumpOptions();
-  if (typeof rdActualizarModoCoronas === 'function') rdActualizarModoCoronas();
-  await updateSyncBar();
+    for (const t of temps) await saveQueued('temperature_readings', t);
+    // Con internet sube en este momento, sin esperar el intervalo.
+    let estadoTxt;
+    if (testMode) estadoTxt = 'guardado en este teléfono (modo prueba, no se sube).';
+    else if (!navigator.onLine) estadoTxt = 'guardado en este teléfono, pendiente de subir cuando haya internet.';
+    else if (!currentUser) estadoTxt = 'guardado en este teléfono, pendiente: inicia sesión y toca Subir ahora.';
+    else if (!ingenioId) estadoTxt = 'guardado en este teléfono, pendiente: no se encontró el ingenio en Supabase.';
+    else {
+      const r = await flushOutbox();
+      const mio = registrosLocales().find((x) => x.client_uuid === clientUuid);
+      estadoTxt = (mio && mio.estado === 'sincronizado')
+        ? 'guardado y subido a Supabase ✅'
+        : `guardado en este teléfono, pendiente de subir${r.error ? ': ' + r.error : ''}. Toca Subir ahora para reintentar.`;
+    }
+    $('sync-msg').textContent = 'Registro ' + estadoTxt;
+    const rdMsg = $('rd-msg');
+    if (rdMsg) { rdMsg.className = 'notice info'; rdMsg.textContent = 'Registro del día ' + estadoTxt + ' Ya aparece en Historial.'; }
+    e.target.reset(); $('reg-fecha').value = todayMX(); $('reg-zafra').value = ZAFRA;
+    buildTempGrid(); updatePumpOptions();
+    if (typeof rdActualizarModoCoronas === 'function') rdActualizarModoCoronas();
+    await updateSyncBar();
+  } catch (err) {
+    // Nunca silencio: si no se pudo guardar, el formulario NO se limpia.
+    const txt = 'No se pudo guardar el registro: ' + (err.message || err) + '. Tus datos siguen en pantalla, inténtalo de nuevo.';
+    showErr(txt);
+    const rdMsg = $('rd-msg');
+    if (rdMsg) { rdMsg.className = 'notice error'; rdMsg.textContent = txt; }
+    $('sync-msg').textContent = txt;
+    if (btn) btn.disabled = false;
+  }
 });
 
 /* ---------- Hoy / Historial ---------- */
@@ -592,29 +668,78 @@ async function loadHoy() {
     $('hoy-resumen').textContent = 'Sin conexión a Supabase (¿esquema aún no aplicado?). Los datos guardados en el teléfono se subirán al volver internet.';
   }
 }
+function ingenioNombrePorId(id) {
+  if (!id || !ingeniosFromDb) return '';
+  const r = ingeniosFromDb.find((x) => x.id === id);
+  return r ? ingenioKey({ name: r.name, tandem: r.tandem }) : '';
+}
 async function loadHistorial() {
   const list = $('hist-list'); list.textContent = 'Cargando…';
-  if (testMode) {
-    // Local only: the outbox is the history in test mode.
-    let rows = (await localRows('captures')).map((i) => i.payload);
-    if ($('hist-fecha').value) rows = rows.filter((c) => c.capture_date === $('hist-fecha').value);
-    rows.sort((a, b) => String(b.capture_date).localeCompare(String(a.capture_date)));
-    list.innerHTML = rows.length
-      ? rows.map((c) => `<div class="list-item"><strong>${esc(c.capture_date)}</strong> · ${esc(c.technician_name || '')} · Bomba: ${esc(c.farval_pump || '—')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg</div>`).join('')
-      : 'Sin registros para ese filtro.';
-    return;
-  }
+  const filtroIngenio = $('hist-ingenio').value;
+  const filtroFecha = $('hist-fecha').value;
+  const porUuid = new Map();
+  const agregar = (r) => {
+    const k = r.client_uuid || `${r.capture_date}|${r.ingenio}|${r.technician_name}|${r.guardadoAt || ''}`;
+    const prev = porUuid.get(k);
+    // Sincronizado gana sobre pendiente; local conserva nombre de ingenio.
+    if (!prev || r.estado === 'sincronizado' || prev.estado !== 'sincronizado') {
+      porUuid.set(k, { ...prev, ...r, ingenio: r.ingenio || (prev && prev.ingenio) || '' });
+    }
+  };
+  // 1) Historial local permanente + snapshots viejos (rescata lo ya guardado).
+  registrosLocales().forEach(agregar);
   try {
-    let q = sb.from('captures').select('id,capture_date,technician_name,farval_pump,consumption_day_kg,created_at').order('capture_date', { ascending: false }).limit(100);
-    if ($('hist-fecha').value) q = q.eq('capture_date', $('hist-fecha').value);
-    const { data, error } = await q;
-    if (error) throw error;
-    list.innerHTML = data && data.length
-      ? data.map((c) => `<div class="list-item"><strong>${esc(c.capture_date)}</strong> · ${esc(c.technician_name || '')} · Bomba: ${esc(c.farval_pump || '—')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg</div>`).join('')
-      : 'Sin registros para ese filtro.';
-  } catch (e) { list.textContent = 'No se pudo cargar el historial: ' + (e.message || e); }
+    const snaps = JSON.parse(localStorage.getItem('laapsa_registro_dia_v1') || '[]');
+    (Array.isArray(snaps) ? snaps : []).forEach((s) => agregar({
+      client_uuid: null, capture_date: s.fecha || '', ingenio: s.ingenio || '',
+      technician_name: s.tecnico || '', farval_pump: (s.campos || {})['reg-bomba'] || null,
+      consumption_day_kg: (s.campos || {})['reg-consumo-dia'] ?? null,
+      estado: 'local', guardadoAt: s.guardadoAt || '',
+    }));
+  } catch (e) { /* snapshot ilegible: sigue con lo demás */ }
+  // 2) Cola offline pendiente.
+  try {
+    (await localRows('captures')).forEach((i) => agregar({
+      ...i.payload, ingenio: ingenioNombrePorId(i.payload.ingenio_id),
+      estado: i.testOnly ? 'local' : 'pendiente', guardadoAt: i.createdAt,
+    }));
+  } catch (e) { /* IndexedDB no disponible */ }
+  // 3) Supabase si hay sesión/red; si falla, lo local se sigue viendo.
+  let avisoRemoto = '';
+  if (testMode) avisoRemoto = 'Modo prueba: solo registros de este teléfono.';
+  else if (!currentUser) avisoRemoto = 'Sin sesión: ves los registros de este teléfono. Inicia sesión para ver también los de Supabase.';
+  else if (!navigator.onLine) avisoRemoto = 'Sin internet: ves los registros de este teléfono; los de Supabase se cargan al volver la conexión.';
+  else {
+    try {
+      let q = sb.from('captures')
+        .select('id,client_uuid,capture_date,ingenio_id,technician_name,farval_pump,consumption_day_kg,created_at')
+        .order('capture_date', { ascending: false }).limit(200);
+      if (filtroFecha) q = q.eq('capture_date', filtroFecha);
+      const { data, error } = await q;
+      if (error) throw error;
+      (data || []).forEach((c) => agregar({
+        ...c, ingenio: ingenioNombrePorId(c.ingenio_id), estado: 'sincronizado', guardadoAt: c.created_at,
+      }));
+    } catch (e) {
+      avisoRemoto = 'No se pudo cargar Supabase (' + (e.message || e) + '). Ves los registros de este teléfono.';
+    }
+  }
+  let rows = [...porUuid.values()];
+  if (filtroFecha) rows = rows.filter((c) => c.capture_date === filtroFecha);
+  if (filtroIngenio) rows = rows.filter((c) => c.ingenio === filtroIngenio ||
+    (c.ingenio_id && ingenioIdByKey(filtroIngenio) === c.ingenio_id));
+  rows.sort((a, b) => String(b.capture_date).localeCompare(String(a.capture_date)) ||
+    String(b.guardadoAt || '').localeCompare(String(a.guardadoAt || '')));
+  const estadoTxt = { sincronizado: '✅ Sincronizado', pendiente: '⏳ Pendiente de subir', local: '📱 En este teléfono' };
+  list.innerHTML = (avisoRemoto ? `<p class="notice warn">${esc(avisoRemoto)}</p>` : '') + (rows.length
+    ? rows.map((c) => `<div class="list-item"><strong>${esc(c.capture_date)}</strong> · ${esc(c.ingenio || 'Ingenio —')} · ${esc(c.technician_name || '')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg · ${estadoTxt[c.estado] || esc(c.estado || '')}${c.error ? `<br><span class="muted small">Error al subir: ${esc(c.error)}</span>` : ''}</div>`).join('')
+    : 'Sin registros para ese filtro. Al guardar un Registro del día aparece aquí de inmediato.');
 }
 $('hist-reload').addEventListener('click', loadHistorial);
+$('hist-ingenio').addEventListener('change', loadHistorial);
+$('hist-fecha').addEventListener('change', loadHistorial);
+const histSubir = $('hist-subir'); if (histSubir) histSubir.addEventListener('click', subirAhora);
+const rdSubir = $('rd-subir'); if (rdSubir) rdSubir.addEventListener('click', subirAhora);
 
 /* ---------- Realtime (refresh signal only; sync is the outbox) ---------- */
 let realtimeOn = false;
@@ -940,9 +1065,7 @@ $('export-btn').addEventListener('click', async () => {
     downloadCSV(`laapsa-registros-${todayMX()}.csv`, caps || []);
   } catch (e) { showErr('Exportar falló: ' + (e.message || e) + '. Revisa la conexión y que el esquema esté aplicado.'); }
 });
-$('flush-btn').addEventListener('click', async () => {
-  if (testMode) { $('sync-msg').textContent = 'Modo prueba: nada se sube a Supabase. Los datos quedan en este teléfono.'; return; }
-  $('sync-msg').textContent = 'Subiendo pendientes…'; await flushOutbox(); $('sync-msg').textContent = 'Sincronización intentada.'; loadHoy(); });
+$('flush-btn').addEventListener('click', subirAhora);
 
 /* ---------- PWA install prompt ---------- */
 let deferredPrompt = null;

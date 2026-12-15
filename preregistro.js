@@ -151,7 +151,7 @@ function rdNormalizarCiclosCoronas(valor) {
   if (['2 ciclos', '2'].includes(txt)) return '2 ciclos';
   return '';
 }
-/* Prepara datos de Kara (o snapshot viejo) para el formulario v16:
+/* Prepara datos de Kara (o snapshot viejo) para el formulario v17:
  * - ignora cualquier "consumo del día anterior" viejo, sin romper;
  * - los tiempos se muestran consistentes: "1:20" se queda "1:20"
  *   (al guardar se convierte a 1.3333 min) y un decimal se queda decimal;
@@ -838,10 +838,10 @@ function rdSnapshot() {
   });
   new MutationObserver(() => {
     const t = $('sync-msg').textContent || '';
-    if (/guardado/i.test(t)) {
+    if (/guardado/i.test(t) && !/no se pudo/i.test(t)) {
       const msg = $('rd-msg');
-      msg.className = 'notice info';
-      msg.textContent = 'Registro del día guardado ✅ ' + t;
+      msg.className = 'notice ' + (/pendiente/i.test(t) ? 'warn' : 'info');
+      msg.textContent = 'Registro del día ' + t.replace(/^Registro\s+/i, '') + ' Ya aparece en Historial.';
       document.querySelectorAll('#registrar-form .campo-falta').forEach((el) => el.classList.remove('campo-falta'));
       const btn = $('rd-guardar'); if (btn) btn.disabled = true;
     }

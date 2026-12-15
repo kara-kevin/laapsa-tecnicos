@@ -50,7 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v16</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v17</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -239,6 +239,8 @@
           <textarea id="reg-notas" required placeholder="Observaciones del día. Si no hubo novedad, escribe: Sin novedad"></textarea>
           <p id="rd-msg" class="notice warn">Revisando datos…</p>
           <div id="rd-guardar-wrap"><button id="rd-guardar" class="btn btn-primary" type="submit" disabled>Guardar registro del día</button></div>
+          <button id="rd-subir" class="btn btn-yellow" type="button">Subir ahora</button>
+          <p id="rd-sync-msg" class="muted small"></p>
           <span class="muted small">Solo se puede guardar cuando todos los datos estén completos (sin casillas en rojo). Se guarda en el teléfono si no hay internet y se sube solo al volver la conexión.</span>
         </form>
       </div>
@@ -251,6 +253,8 @@
           <div><label for="hist-fecha">Fecha</label><input id="hist-fecha" type="date"></div>
         </div>
         <button id="hist-reload" class="btn btn-primary" type="button">Buscar</button>
+        <button id="hist-subir" class="btn btn-yellow" type="button">Subir ahora</button>
+        <p id="hist-sync-msg" class="muted small"></p>
         <div id="hist-list" style="margin-top:12px">—</div>
       </div>
     </section>
