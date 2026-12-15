@@ -1,15 +1,20 @@
 /* LAAPSA — Preregistro (foto del reporte a mano) + Registro del día.
- * La foto se guarda en la misma cola offline de Fotos de reportes
- * (IndexedDB report_photos, bucket report-photos). OCR con Tesseract.js
- * vía CDN solo si hay red y bajo demanda: la letra a mano puede no
- * leerse, por eso todo prellenado se marca "de la foto, verifica" y
- * se puede corregir. Casillas faltantes/inválidas en rojo en tiempo
- * real; Guardar deshabilitado hasta completar. */
+ * Flujo aprobado por Kevin (15/12/2026): "Kara revisa las fotos".
+ * Al subir la foto se crea un registro en Supabase report_reviews
+ * (estado 'pendiente_kara'); Kara lee la foto, prellena datos jsonb y
+ * marca estado 'revisada'. El técnico toca "Buscar revisión de Kara"
+ * en Registro del día, confirma/corrige (marcado "revisado por Kara,
+ * confirma") y lo que falte sigue en rojo: no se guarda incompleto.
+ * El OCR Tesseract queda solo como respaldo manual, no es el camino
+ * principal ni bloquea. La foto vive en la cola offline de Fotos de
+ * reportes (IndexedDB report_photos, bucket report-photos). */
 'use strict';
 
 const RD_ULTIMO_KEY = 'laapsa_registro_dia_ultimo_v1';
 const RD_HIST_KEY = 'laapsa_registro_dia_v1';
-let preBlob = null;
+const RR_COLA_KEY = 'laapsa_report_reviews_cola_v1';
+let preBlobP1 = null;
+let preBlobP2 = null;
 let rdFotoItem = null;
 
 function preMsg(txt, clase) {
@@ -23,14 +28,15 @@ function rdUltimo() {
 }
 function rdMarcar(el, origen) {
   if (!el) return;
-  el.classList.remove('de-foto', 'de-ultima');
+  el.classList.remove('de-foto', 'de-ultima', 'de-kara');
   const wrap = el.closest('.temp-cell') || el.parentElement;
-  if (wrap) wrap.classList.remove('de-foto-wrap', 'de-ultima-wrap');
+  if (wrap) wrap.classList.remove('de-foto-wrap', 'de-ultima-wrap', 'de-kara-wrap');
   if (!origen) { delete el.dataset.origen; return; }
   el.dataset.origen = origen;
-  el.classList.add(origen === 'foto' ? 'de-foto' : 'de-ultima');
-  if (wrap) wrap.classList.add(origen === 'foto' ? 'de-foto-wrap' : 'de-ultima-wrap');
-  el.title = origen === 'foto' ? 'De la foto, verifica' : 'De tu última lectura, verifica';
+  el.classList.add(origen === 'foto' ? 'de-foto' : (origen === 'kara' ? 'de-kara' : 'de-ultima'));
+  if (wrap) wrap.classList.add(origen === 'foto' ? 'de-foto-wrap' : (origen === 'kara' ? 'de-kara-wrap' : 'de-ultima-wrap'));
+  el.title = origen === 'foto' ? 'De la foto, verifica'
+    : (origen === 'kara' ? 'Revisado por Kara, confirma' : 'De tu última lectura, verifica');
 }
 function rdPoner(id, valor, origen) {
   const el = $(id);
@@ -38,6 +44,72 @@ function rdPoner(id, valor, origen) {
   el.value = valor;
   rdMarcar(el, origen);
   return true;
+}
+
+
+/* ---------- Checklist página 2 (SI/NO por molino/posición) ---------- */
+const RD_CHECK_ITEMS = [
+  { key: 'enfriamiento', label: 'Deficiencia de enfriamiento' },
+  { key: 'dosificador', label: 'Dificultad pistón dosificador' },
+  { key: 'jugo', label: 'Contaminación de jugo' },
+  { key: 'fuga', label: 'Fuga lubricante en líneas' },
+  { key: 'corona', label: 'Contaminación corona' },
+  { key: 'mecanico', label: 'Problema mecánico' },
+];
+function rdMolinosActual() {
+  const ing = INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
+  return ing ? ing.molinos : 0;
+}
+function rdChecklistValores() {
+  const valores = {};
+  document.querySelectorAll('#rd-checklist-p2 select').forEach((sel) => {
+    if (sel.value) valores[`${sel.dataset.molino}|${sel.dataset.pos}|${sel.dataset.item}`] = sel.value;
+  });
+  return valores;
+}
+function rdBuildChecklist(previos) {
+  const wrap = $('rd-checklist-p2'); if (!wrap) return;
+  const antes = previos || rdChecklistValores();
+  const n = rdMolinosActual();
+  wrap.innerHTML = '';
+  if (!n) { wrap.innerHTML = '<p class="muted small">Elige el ingenio para ver el checklist de sus molinos.</p>'; return; }
+  for (let m = 1; m <= n; m++) {
+    const head = document.createElement('div');
+    head.className = 'temp-tramo';
+    head.textContent = `Molino ${m}`;
+    wrap.appendChild(head);
+    POSITIONS.forEach((pos) => {
+      const div = document.createElement('div');
+      div.className = 'temp-cell';
+      const selects = RD_CHECK_ITEMS.map((item) => {
+        const k = `${m}|${pos.db}|${item.key}`;
+        const v = antes[k] || '';
+        return `<label class="muted small">${item.label}
+          <select data-molino="${m}" data-pos="${pos.db}" data-item="${item.key}" required
+            aria-label="Molino ${m}, ${pos.label}, ${item.label}">
+            <option value="">—</option>
+            <option value="SI"${v === 'SI' ? ' selected' : ''}>SI</option>
+            <option value="NO"${v === 'NO' ? ' selected' : ''}>NO</option>
+          </select></label>`;
+      }).join('');
+      div.innerHTML = `<label>M${m} · ${pos.label}</label>` + selects;
+      wrap.appendChild(div);
+    });
+  }
+}
+function rdChecklistAlgunSi(itemKey) {
+  return [...document.querySelectorAll(`#rd-checklist-p2 select[data-item="${itemKey}"]`)]
+    .some((sel) => sel.value === 'SI');
+}
+function rdChecklistResumen() {
+  const si = [];
+  document.querySelectorAll('#rd-checklist-p2 select').forEach((sel) => {
+    if (sel.value === 'SI') {
+      const item = RD_CHECK_ITEMS.find((i) => i.key === sel.dataset.item);
+      si.push(`M${sel.dataset.molino} ${sel.dataset.pos}: ${item ? item.label : sel.dataset.item}`);
+    }
+  });
+  return si.length ? `Checklist página 2 con SI: ${si.join('; ')}.` : 'Checklist página 2: todo NO.';
 }
 
 /* ---------- Validación en rojo en tiempo real ---------- */
@@ -76,7 +148,7 @@ function rdValidar() {
       msg.textContent = `Faltan ${faltan} dato(s) en rojo. Llénalos todos para poder guardar el registro del día.`;
     } else {
       msg.className = 'notice info';
-      msg.textContent = 'Registro completo ✅ Ya puedes guardar. Revisa los datos en amarillo (de la foto) antes de guardar.';
+      msg.textContent = 'Registro completo ✅ Ya puedes guardar. Confirma los datos prellenados (verde = revisado por Kara) antes de guardar.';
     }
   }
   return faltan;
@@ -100,6 +172,12 @@ function rdPrefillBase() {
       const el = $(cid);
       if (el && !el.value) rdPoner(cid, valor, 'ultima');
     });
+    if (ult.checklist) {
+      document.querySelectorAll('#rd-checklist-p2 select').forEach((sel) => {
+        const k = `${sel.dataset.molino}|${sel.dataset.pos}|${sel.dataset.item}`;
+        if (!sel.value && ult.checklist[k]) { sel.value = ult.checklist[k]; rdMarcar(sel, 'ultima'); }
+      });
+    }
     if (ult.temps) {
       document.querySelectorAll('#reg-temps input').forEach((inp) => {
         const k = `${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`;
@@ -129,7 +207,143 @@ function rdPrefillBase() {
   rdValidar();
 }
 
-/* ---------- OCR (Tesseract.js bajo demanda, solo con red) ---------- */
+
+/* ---------- Revisión de Kara (tabla report_reviews) ---------- */
+function rrCola() {
+  try { return JSON.parse(localStorage.getItem(RR_COLA_KEY) || '[]'); } catch (e) { return []; }
+}
+function rrGuardarCola(cola) {
+  try { localStorage.setItem(RR_COLA_KEY, JSON.stringify(cola.slice(-100))); } catch (e) { /* lleno */ }
+}
+function rrHaySesion() {
+  return !(typeof testMode !== 'undefined' && testMode) && typeof currentUser !== 'undefined' && !!currentUser;
+}
+/* Crea el registro de revisión para Kara. Si no hay sesión/red o la
+ * tabla aún no existe, queda en cola local y se reintenta después. */
+async function rrCrearRevision(itemP1, itemP2) {
+  const ruta = (it) => it ? ((typeof frRuta === 'function') ? frRuta(it) : it.storagePath) : null;
+  const registro = {
+    id: itemP1.id, // uuid generado en cliente (mismo id foto p.1: idempotente)
+    ingenio: itemP1.ingenio, fecha: itemP1.fecha, tecnico: itemP1.tecnico || '',
+    tipo: itemP1.tipo,
+    foto_path: ruta(itemP1), foto_path_p1: ruta(itemP1), foto_path_p2: ruta(itemP2),
+    fotos: [ruta(itemP1), ruta(itemP2)].filter(Boolean),
+    estado: 'pendiente_kara', datos: null, created_at: itemP1.createdAt || new Date().toISOString(),
+  };
+  const cola = rrCola().filter((r) => r.id !== registro.id);
+  cola.push(registro);
+  rrGuardarCola(cola);
+  const ok = await rrSincronizarCola();
+  return { registro, enServidor: ok };
+}
+async function rrSincronizarCola() {
+  const cola = rrCola();
+  if (!cola.length) return true;
+  if (!rrHaySesion() || !navigator.onLine) return false;
+  const restantes = [];
+  for (const r of cola) {
+    try {
+      const { error } = await sb.from('report_reviews')
+        .upsert(r, { onConflict: 'id', ignoreDuplicates: true });
+      if (error) throw error;
+    } catch (e) {
+      r._error = /report_reviews|relation|schema cache/i.test(e.message || '')
+        ? 'Falta crear la tabla report_reviews en Supabase (ver supabase-report-reviews.sql).'
+        : 'No se pudo enviar todavía: ' + (e.message || e);
+      restantes.push(r);
+    }
+  }
+  rrGuardarCola(restantes);
+  return restantes.length === 0;
+}
+function rrMsg(txt, clase) {
+  const el = $('rd-kara-msg'); if (!el) return;
+  el.textContent = txt;
+  el.className = 'notice ' + (clase || 'info');
+  el.classList.remove('hidden');
+}
+/* Aplica datos jsonb de Kara: claves = ids del formulario, más
+ * temps {"molino|posicion|lado": valor} y checklist ck-* booleanos.
+ * Acepta plano o anidado {campos:{...}, temps:{...}}. */
+function rdAplicarKara(datos) {
+  if (!datos || typeof datos !== 'object') return 0;
+  const campos = (datos.campos && typeof datos.campos === 'object') ? datos.campos : datos;
+  const temps = (datos.temps && typeof datos.temps === 'object') ? datos.temps : (campos.temps || {});
+  let puestos = 0;
+  // Ingenio primero: reconstruye las casillas de temperatura.
+  if (campos['reg-ingenio'] && $('reg-ingenio').value !== campos['reg-ingenio']) {
+    $('reg-ingenio').value = campos['reg-ingenio'];
+    $('reg-ingenio').dispatchEvent(new Event('change'));
+  }
+  Object.entries(campos).forEach(([cid, valor]) => {
+    if (cid === 'temps' || valor === null || valor === undefined || valor === '') return;
+    const el = $(cid);
+    if (!el) return;
+    if (el.type === 'checkbox') { el.checked = !!valor; rdMarcar(el, 'kara'); puestos++; return; }
+    if (rdPoner(cid, valor, 'kara')) puestos++;
+  });
+  if (temps && typeof temps === 'object') {
+    document.querySelectorAll('#reg-temps input').forEach((inp) => {
+      const k = `${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`;
+      if (temps[k] !== undefined && temps[k] !== null && temps[k] !== '') {
+        inp.value = temps[k]; rdMarcar(inp, 'kara'); puestos++;
+      }
+    });
+  }
+  const checklist = (datos.checklist && typeof datos.checklist === 'object') ? datos.checklist : (campos.checklist || {});
+  if (checklist && typeof checklist === 'object') {
+    document.querySelectorAll('#rd-checklist-p2 select').forEach((sel) => {
+      const k = `${sel.dataset.molino}|${sel.dataset.pos}|${sel.dataset.item}`;
+      const v = checklist[k];
+      if (v !== undefined && v !== null && v !== '') {
+        sel.value = (v === true || String(v).toUpperCase() === 'SI' || String(v).toUpperCase() === 'SÍ') ? 'SI' : 'NO';
+        rdMarcar(sel, 'kara'); puestos++;
+      }
+    });
+  }
+  rdValidar();
+  return puestos;
+}
+async function rdBuscarRevisionKara() {
+  const ingenio = $('reg-ingenio').value;
+  const fecha = $('reg-fecha').value || todayMX();
+  const tecnico = $('reg-tecnico').value.trim();
+  if (!ingenio) { rrMsg('Elige el ingenio para buscar la revisión de Kara.', 'error'); return; }
+  if (typeof testMode !== 'undefined' && testMode) {
+    rrMsg('Modo prueba: no se consulta a Kara. Llena el registro a mano o entra con tu usuario.', 'warn'); return;
+  }
+  if (!rrHaySesion()) { rrMsg('Inicia sesión con tu usuario para buscar la revisión de Kara. Mientras, puedes llenar a mano.', 'warn'); return; }
+  if (!navigator.onLine) { rrMsg('Sin internet: no se puede buscar la revisión de Kara. Puedes llenar a mano y guardar; se sube al volver la conexión.', 'warn'); return; }
+  rrMsg('Buscando la revisión de Kara…');
+  await rrSincronizarCola().catch(() => {});
+  let q = sb.from('report_reviews').select('*')
+    .eq('ingenio', ingenio).eq('fecha', fecha)
+    .order('created_at', { ascending: false }).limit(5);
+  if (tecnico) q = q.eq('tecnico', tecnico);
+  const { data, error } = await q;
+  if (error) {
+    rrMsg(/report_reviews|relation|schema cache/i.test(error.message || '')
+      ? 'Todavía no está activa la revisión de Kara en el servidor (falta la tabla report_reviews). Puedes llenar el registro a mano.'
+      : 'No se pudo buscar la revisión: ' + error.message + '. Puedes llenar a mano.', 'warn');
+    return;
+  }
+  const filas = data || [];
+  const revisada = filas.find((r) => r.estado === 'revisada' && r.datos);
+  if (revisada) {
+    const puestos = rdAplicarKara(revisada.datos);
+    const faltan = rdValidar();
+    rrMsg(`Kara ya revisó tu foto: se prellenaron ${puestos} dato(s) en verde, confírmalos.` +
+      (faltan ? ` Faltan ${faltan} en rojo: llénalos para poder guardar.` : ' No falta nada: ya puedes guardar.'), 'info');
+    return;
+  }
+  if (filas.some((r) => r.estado === 'pendiente_kara')) {
+    rrMsg('Tu foto ya está con Kara y aún la está revisando. Vuelve a tocar «Buscar revisión de Kara» en un rato, o llena el registro a mano.', 'warn');
+    return;
+  }
+  rrMsg('Kara aún no tiene una foto tuya de este ingenio y fecha. Súbela en Preregistro, o llena el registro a mano.', 'warn');
+}
+
+/* ---------- OCR de respaldo (Tesseract.js bajo demanda, solo con red) ---------- */
 function rdCargarTesseract() {
   if (window.Tesseract) return Promise.resolve(window.Tesseract);
   return new Promise((resolve, reject) => {
@@ -200,43 +414,34 @@ function rdAplicarOcr(textoCrudo) {
 async function preGuardarYPasar() {
   if (!$('pre-ingenio').value) { preMsg('Elige el ingenio.', 'error'); return; }
   if (!$('pre-tecnico').value.trim()) { preMsg('Escribe tu nombre de técnico.', 'error'); return; }
-  if (!preBlob) { preMsg('Primero toma la foto del reporte o elige una de la galería.', 'error'); return; }
-  const item = {
-    id: uuid(), ingenio: $('pre-ingenio').value, fecha: $('pre-fecha').value || todayMX(),
-    tipo: 'rutina-for021', tipoLabel: 'Rutina FOR-021 (preregistro)',
+  if (!preBlobP1) { preMsg('Primero toma la foto de la Página 1 del reporte.', 'error'); return; }
+  if (!preBlobP2) { preMsg('Falta la foto de la Página 2 (checklist). Tómala para que Kara revise el formato completo.', 'error'); return; }
+  const base = {
+    ingenio: $('pre-ingenio').value, fecha: $('pre-fecha').value || todayMX(),
     tecnico: $('pre-tecnico').value.trim(),
-    blob: preBlob, estado: 'pendiente', error: null, storagePath: null,
+    estado: 'pendiente', error: null, storagePath: null,
     createdAt: new Date().toISOString(),
   };
+  const item = { ...base, id: uuid(), tipo: 'rutina-for021-p1', tipoLabel: 'Rutina FOR-021.5 página 1 (preregistro)', blob: preBlobP1 };
+  const itemP2 = { ...base, id: uuid(), tipo: 'rutina-for021-p2', tipoLabel: 'Rutina FOR-021.5 página 2 checklist (preregistro)', blob: preBlobP2 };
   await frGuardarLocal(item);
+  await frGuardarLocal(itemP2);
   rdFotoItem = item;
   const prev = $('rd-foto-preview');
   prev.src = URL.createObjectURL(item.blob);
   prev.classList.remove('hidden');
   frPintarLista().catch(() => {});
   frSubirPendientes(true).catch(() => {});
+  // Registro para que Kara revise la foto (cola local si no se puede enviar).
+  const { enServidor } = await rrCrearRevision(item, itemP2);
+  const aviso = enServidor
+    ? 'Fotos enviadas. Kara las está revisando; te avisamos cuando el Registro del día esté prellenado.'
+    : 'Fotos guardadas en tu teléfono. Kara las revisará en cuanto se puedan enviar (internet y sesión); te avisamos cuando el Registro del día esté prellenado.';
+  preMsg(aviso);
   rdPrefillBase();
   showView('registro-dia');
-  // OCR sin bloquear: si falla, el técnico llena a mano.
-  const msg = $('rd-msg');
-  const faltanAntes = rdValidar();
-  try {
-    if (msg) { msg.className = 'notice info'; msg.textContent = 'Leyendo la foto para prellenar… La letra a mano puede no leerse; verifica cada dato en amarillo.'; }
-    const texto = await rdOcr(item.blob);
-    const puestos = rdAplicarOcr(texto);
-    if (msg && rdValidar() > 0) {
-      msg.textContent = puestos
-        ? `Se leyeron ${puestos} dato(s) de la foto (en amarillo, verifícalos). Faltan ${rdValidar()} en rojo.`
-        : `No se pudo leer la letra de la foto. Llena los datos en rojo a mano, viendo tu reporte.`;
-    }
-  } catch (e) {
-    if (msg) {
-      msg.className = 'notice warn';
-      msg.textContent = 'La foto quedó guardada, pero no se pudo leer automáticamente (' + (e.message || e) + '). Llena los datos en rojo a mano.';
-    }
-    rdValidar();
-  }
-  void faltanAntes;
+  rrMsg(aviso + ' Cuando Kara termine, toca «Buscar revisión de Kara». También puedes llenar a mano desde ya.', enServidor ? 'info' : 'warn');
+  rdValidar();
 }
 
 /* ---------- Snapshot local al guardar (última lectura + historial) ---------- */
@@ -252,7 +457,7 @@ function rdSnapshot() {
   return {
     ingenio: $('reg-ingenio').value, fecha: $('reg-fecha').value,
     tecnico: $('reg-tecnico').value, fotoId: rdFotoItem ? rdFotoItem.id : null,
-    campos, temps, guardadoAt: new Date().toISOString(),
+    campos, temps, checklist: rdChecklistValores(), guardadoAt: new Date().toISOString(),
   };
 }
 
@@ -264,22 +469,53 @@ function rdSnapshot() {
   const id = (typeof identidadGuardada === 'function') ? identidadGuardada() : null;
   if (id && id.nombre) $('pre-tecnico').value = id.nombre;
 
-  const elegir = async (input) => {
+  const elegir = async (input, pagina) => {
     const file = input.files && input.files[0];
     if (!file) return;
-    preBlob = await compressImage(file);
-    const prev = $('pre-preview');
-    prev.src = URL.createObjectURL(preBlob);
+    const blob = await compressImage(file);
+    if (pagina === 1) preBlobP1 = blob; else preBlobP2 = blob;
+    const prev = $(pagina === 1 ? 'pre-preview-p1' : 'pre-preview-p2');
+    prev.src = URL.createObjectURL(blob);
     prev.classList.remove('hidden');
-    preMsg('Foto lista. Toca «Guardar foto y pasar al Registro del día».');
+    preMsg(preBlobP1 && preBlobP2
+      ? 'Las dos páginas están listas. Toca «Enviar fotos a Kara y pasar al Registro del día».'
+      : `Página ${pagina} lista. Falta la página ${pagina === 1 ? 2 : 1}.`);
   };
-  $('pre-btn-camara').addEventListener('click', () => $('pre-foto-camara').click());
-  $('pre-btn-galeria').addEventListener('click', () => $('pre-foto-galeria').click());
-  $('pre-foto-camara').addEventListener('change', (e) => elegir(e.target));
-  $('pre-foto-galeria').addEventListener('change', (e) => elegir(e.target));
+  [1, 2].forEach((pagina) => {
+    $(`pre-btn-p${pagina}-camara`).addEventListener('click', () => $(`pre-foto-p${pagina}-camara`).click());
+    $(`pre-btn-p${pagina}-galeria`).addEventListener('click', () => $(`pre-foto-p${pagina}-galeria`).click());
+    $(`pre-foto-p${pagina}-camara`).addEventListener('change', (e) => elegir(e.target, pagina));
+    $(`pre-foto-p${pagina}-galeria`).addEventListener('change', (e) => elegir(e.target, pagina));
+  });
+  rdBuildChecklist();
+  $('reg-ingenio').addEventListener('change', () => { rdBuildChecklist(); rdValidar(); });
+  const btnTodoNo = $('rd-checklist-todo-no');
+  if (btnTodoNo) btnTodoNo.addEventListener('click', () => {
+    document.querySelectorAll('#rd-checklist-p2 select').forEach((sel) => { if (!sel.value) sel.value = 'NO'; });
+    rdValidar();
+  });
   $('pre-guardar').addEventListener('click', () =>
     preGuardarYPasar().catch((e) => preMsg('Error: ' + (e.message || e), 'error')));
   $('pre-sin-foto').addEventListener('click', () => { rdPrefillBase(); showView('registro-dia'); });
+  const btnKara = $('rd-buscar-kara');
+  if (btnKara) btnKara.addEventListener('click', () =>
+    rdBuscarRevisionKara().catch((e) => rrMsg('Error buscando la revisión: ' + (e.message || e) + '. Puedes llenar a mano.', 'error')));
+  const btnOcr = $('rd-ocr-respaldo');
+  if (btnOcr) btnOcr.addEventListener('click', async () => {
+    // Respaldo secundario: lector automático. El camino principal es Kara.
+    if (!rdFotoItem || !rdFotoItem.blob) { rrMsg('Primero sube la foto en Preregistro. El lector automático es solo un respaldo; Kara lee mejor tu letra.', 'warn'); return; }
+    rrMsg('Leyendo la foto con el lector automático (respaldo)… La letra a mano puede no leerse; verifica cada dato en amarillo.');
+    try {
+      const texto = await rdOcr(rdFotoItem.blob);
+      const puestos = rdAplicarOcr(texto);
+      rrMsg(puestos ? `El lector automático puso ${puestos} dato(s) en amarillo, verifícalos. Faltan ${rdValidar()} en rojo.`
+        : 'El lector automático no pudo leer la letra. Espera la revisión de Kara o llena a mano.', 'warn');
+    } catch (e) {
+      rrMsg('No se pudo usar el lector automático (' + (e.message || e) + '). Espera la revisión de Kara o llena a mano.', 'warn');
+    }
+  });
+  window.addEventListener('online', () => rrSincronizarCola().catch(() => {}));
+  rrSincronizarCola().catch(() => {});
 
   // Validación en tiempo real + quitar marca de origen al corregir a mano.
   const form = $('registrar-form');

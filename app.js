@@ -455,12 +455,12 @@ $('registrar-form').addEventListener('submit', async (e) => {
     work_cycles: $('reg-ciclos').value || null,
     work_minutes: $('reg-trabajo').value ? Number($('reg-trabajo').value) : null,
     rest_minutes: $('reg-descanso').value ? Number($('reg-descanso').value) : null,
-    cooling_ok: !$('ck-enfriamiento').checked,
-    dosifier_ok: !$('ck-dosificador').checked,
-    juice_contamination: $('ck-jugo').checked,
-    leaks: $('ck-fuga').checked,
-    corona_contamination: $('ck-corona').checked,
-    mechanical_ok: !$('ck-mecanico').checked,
+    cooling_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('enfriamiento')),
+    dosifier_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('dosificador')),
+    juice_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('jugo'),
+    leaks: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('fuga'),
+    corona_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('corona'),
+    mechanical_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('mecanico')),
     consumption_day_kg: $('reg-consumo-dia').value ? Number($('reg-consumo-dia').value) : null,
     consumption_previous_day_kg: $('reg-consumo-ant').value ? Number($('reg-consumo-ant').value) : null,
     notes: [$('reg-notas').value.trim(),
@@ -468,7 +468,8 @@ $('registrar-form').addEventListener('submit', async (e) => {
       `inventario tambos 46K ${$('rd-inv-46k').value || '—'}, NTX ${$('rd-inv-ntx').value || '—'}, 25000 ${$('rd-inv-25000').value || '—'}; ` +
       `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
       `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
-      `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`].filter(Boolean).join('\n'),
+      `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`,
+      (typeof rdChecklistResumen === 'function' ? rdChecklistResumen() : '')].filter(Boolean).join('\n'),
   };
   // If ingenio_id is null (schema not applied / no DB rows yet) the
   // row cannot be inserted in Supabase yet — it stays in the outbox
