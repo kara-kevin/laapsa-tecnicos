@@ -50,6 +50,22 @@ const PUMPS_PANUCO = ['Bomba para molinos 1 y 2', 'Bomba para molinos 3, 4 y 5',
 // captura según su número de molinos (Tala A y B como opciones del selector Ingenio). No hay
 // ingenios sin temperaturas.
 function ingenioKey(i) { return i.tandem ? `${i.name} · Tándem ${i.tandem}` : i.name; }
+/* La BD guarda los nombres SIN acentos ('Panuco', 'Adolfo Lopez Mateos',
+ * 'Santa Rosalia la Chontalpa', 'San Nicolas') y la app los muestra CON
+ * acentos; comparar texto exacto dejaba ingenio_id en null y la subida
+ * fallaba (not-null en temperature_readings/captures). Todo el mapeo
+ * nombre->id compara normalizado: sin acentos, minúsculas, sin signos. */
+function normTexto(s) {
+  return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+/* 'Tala · Tándem B' / 'Tala Tandem B' / 'Tala B' -> {nombre:'tala', tandem:'B'} */
+function parseIngenioKey(key) {
+  const t = normTexto(key);
+  const m = /^(.*?)\s+(?:tandem\s+)?([ab])$/.exec(t);
+  if (m && m[1] === 'tala') return { nombre: 'tala', tandem: m[2].toUpperCase() };
+  return { nombre: t, tandem: null };
+}
 function todayMX() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
 }
@@ -187,7 +203,11 @@ const TEST_MODE_KEY = 'laapsa_test_mode';
 const TEST_USER = { id: 'test-user', email: 'prueba@local' };
 const TEST_PROFILE = { full_name: 'Prueba' };
 let densities = { ...DENSITIES };
-let ingeniosFromDb = null; // {id, name, tandem, molinos}[] once schema is applied
+const INGENIOS_CACHE_KEY = 'laapsa_ingenios_db_v1';
+let ingeniosFromDb = (() => {
+  try { const r = JSON.parse(localStorage.getItem(INGENIOS_CACHE_KEY) || 'null'); return Array.isArray(r) && r.length ? r : null; }
+  catch (e) { return null; }
+})(); // {id, name, tandem, molinos}[] desde Supabase (con caché local)
 let flushing = false;
 
 /* Insert one row; on duplicate client_uuid (23505) treat as success (idempotent retry). */
@@ -210,11 +230,27 @@ async function flushOutbox() {
   if (flushing) { resumen.pendientes = await outboxCount().catch(() => 0); resumen.error = 'Ya se está subiendo.'; return resumen; }
   flushing = true;
   try {
+    // Si la lista de ingenios no cargó al abrir (red/RLS), reintentar
+    // ahora: sin ella ningún pendiente con ingenio_id nulo se repara.
+    if (!ingeniosFromDb) await loadReferenceData();
     const items = await outboxAll();
     for (const item of items) {
       if (item.testOnly) continue; // local test data, never syncs
       try {
         let payload = { ...item.payload };
+        // Reparar pendientes viejos guardados sin ingenio_id (mapeo
+        // nombre->id fallaba): se resuelve desde el registro local /
+        // snapshot del mismo día y se persiste en la cola.
+        if (TABLAS_CON_INGENIO.has(item.table) && !payload.ingenio_id) {
+          const reparado = repararIngenioId(item, items);
+          if (!reparado) {
+            const fecha = payload.capture_date || payload.log_date || payload.anomaly_date || payload.movement_date || '';
+            resumen.error = `No se pudo identificar el ingenio de un registro pendiente${fecha ? ' del ' + fecha : ''}; queda guardado en este teléfono, sin perder datos. Abre Registro del día, elige el ingenio y vuelve a guardar, o avísale a Kara.`;
+            continue; // no bloquea el resto de la cola ni se pierde
+          }
+          payload.ingenio_id = reparado;
+          await outboxUpdate(item.id, { ingenio_id: reparado }).catch(() => {});
+        }
         if (item.table === 'anomalies' && item.photoBlob) {
           const path = `${payload.ingenio_id || 'sin-ingenio'}/${payload.client_uuid}.jpg`;
           const { error: upErr } = await sb.storage.from(BUCKET).upload(path, item.photoBlob, { contentType: 'image/jpeg', upsert: true });
@@ -376,23 +412,60 @@ sb.auth.onAuthStateChange(async (_ev, session) => {
 async function loadReferenceData() {
   if (testMode) return; // test mode: no Supabase calls at all — use the hardcoded fallback
   try {
-    const { data: ing } = await sb.from('ingenios').select('id,name,tandem,molinos').order('name');
-    if (ing && ing.length) ingeniosFromDb = ing;
-  } catch (e) { /* tables not applied yet — use fallback */ }
+    const { data: ing, error } = await sb.from('ingenios').select('id,name,tandem,molinos').order('name');
+    if (error) throw error;
+    if (ing && ing.length) {
+      ingeniosFromDb = ing;
+      try { localStorage.setItem(INGENIOS_CACHE_KEY, JSON.stringify(ing)); } catch (e) { /* private mode */ }
+    }
+  } catch (e) { /* sin red/permiso: queda la caché local si existe */ }
   try {
     const { data: den } = await sb.from('density_settings').select('lubricant,density');
     if (den && den.length) den.forEach((d) => { densities[d.lubricant] = Number(d.density); });
   } catch (e) { /* fallback densities above */ }
 }
 function ingenioIdByKey(key) {
-  if (!ingeniosFromDb) return null;
-  const row = ingeniosFromDb.find((r) => ingenioKey({ name: r.name, tandem: r.tandem }) === key);
+  if (!key || !ingeniosFromDb) return null;
+  const buscado = parseIngenioKey(key);
+  const row = ingeniosFromDb.find((r) => normTexto(r.name) === buscado.nombre &&
+    (r.tandem || null) === buscado.tandem);
   return row ? row.id : null;
 }
 function ingenioIdByName(name, tandem) {
-  if (!ingeniosFromDb) return null;
-  const row = ingeniosFromDb.find((r) => r.name === name && (r.tandem || null) === (tandem || null));
+  if (!name || !ingeniosFromDb) return null;
+  const row = ingeniosFromDb.find((r) => normTexto(r.name) === normTexto(name) &&
+    (r.tandem || null) === (tandem || null));
   return row ? row.id : null;
+}
+/* Tablas cuyo ingenio_id es NOT NULL en el esquema. */
+const TABLAS_CON_INGENIO = new Set(['captures', 'temperature_readings', 'anomalies', 'tank_logs', 'stock_movements']);
+/* Rescata el ingenio de un pendiente viejo sin ingenio_id usando, en
+ * orden: nombre guardado en el payload, historial local (mismo
+ * client_uuid o misma fecha), snapshot del Registro del día de esa
+ * fecha y la captura hermana en la cola. Solo se aplica si todos los
+ * candidatos del día coinciden en UN ingenio (nunca adivinar). */
+function repararIngenioId(item, items) {
+  const payload = item.payload || {};
+  const directo = ingenioIdByKey(payload.ingenio || payload.ingenio_nombre || '');
+  if (directo) return directo;
+  const fecha = payload.capture_date || payload.log_date || payload.anomaly_date || payload.movement_date || '';
+  const candidatos = new Set();
+  const agregar = (nombre) => { if (nombre) candidatos.add(normTexto(nombre)); };
+  const locales = registrosLocales();
+  const propio = locales.find((r) => r.client_uuid && r.client_uuid === payload.client_uuid);
+  if (propio) { agregar(propio.ingenio); if (propio.ingenio_id) return propio.ingenio_id; }
+  if (fecha) {
+    locales.filter((r) => r.capture_date === fecha).forEach((r) => agregar(r.ingenio));
+    try {
+      const snaps = JSON.parse(localStorage.getItem('laapsa_registro_dia_v1') || '[]');
+      (Array.isArray(snaps) ? snaps : []).filter((x) => x.fecha === fecha).forEach((x) => agregar(x.ingenio));
+    } catch (e) { /* snapshot ilegible */ }
+    (items || []).filter((i) => i.table === 'captures' && i.payload && i.payload.capture_date === fecha)
+      .forEach((i) => { if (i.payload.ingenio_id) candidatos.add('id:' + i.payload.ingenio_id); });
+  }
+  if (candidatos.size !== 1) return null;
+  const unico = [...candidatos][0];
+  return unico.startsWith('id:') ? unico.slice(3) : ingenioIdByKey(unico);
 }
 
 /* ---------- Navigation ---------- */
@@ -554,6 +627,7 @@ $('registrar-form').addEventListener('submit', async (e) => {
   if (!ing) { showErr('Elige un ingenio.'); return; }
   const btn = $('rd-guardar'); if (btn) btn.disabled = true;
   try {
+    if (!ingeniosFromDb && !testMode && navigator.onLine) await loadReferenceData();
     const ingenioId = ingenioIdByKey(ingenioKey(ing));
     const clientUuid = uuid();
     const coronasModo = $('rd-coronas-modo').value;
