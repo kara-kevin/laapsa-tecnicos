@@ -2,11 +2,12 @@
  * Flujo aprobado por Kevin (15/12/2026): "Kara revisa las fotos".
  * Al subir la foto se crea un registro en Supabase report_reviews
  * (estado 'pendiente_kara'); Kara lee la foto, prellena datos jsonb y
- * marca estado 'revisada'. El técnico toca "Buscar revisión de Kara"
- * en Registro del día, confirma/corrige (marcado "revisado por Kara,
- * confirma") y lo que falte sigue en rojo: no se guarda incompleto.
- * El OCR Tesseract queda solo como respaldo manual, no es el camino
- * principal ni bloquea. La foto vive en la cola offline de Fotos de
+ * marca estado 'revisada'. La app consulta sola report_reviews al
+ * enviar el Preregistro y al abrir Registro del día, y sigue cada
+ * 30 segundos mientras esté pendiente y la vista abierta; al llegar
+ * la revisión prellena sola (verde "revisado por Kara, confirma") y
+ * lo que falte sigue en rojo: no se guarda incompleto. Sin OCR.
+ * La foto vive en la cola offline de Fotos de
  * reportes (IndexedDB report_photos, bucket report-photos). */
 'use strict';
 
@@ -29,15 +30,14 @@ function rdUltimo() {
 }
 function rdMarcar(el, origen) {
   if (!el) return;
-  el.classList.remove('de-foto', 'de-ultima', 'de-kara');
+  el.classList.remove('de-ultima', 'de-kara');
   const wrap = el.closest('.temp-cell') || el.parentElement;
-  if (wrap) wrap.classList.remove('de-foto-wrap', 'de-ultima-wrap', 'de-kara-wrap');
+  if (wrap) wrap.classList.remove('de-ultima-wrap', 'de-kara-wrap');
   if (!origen) { delete el.dataset.origen; return; }
   el.dataset.origen = origen;
-  el.classList.add(origen === 'foto' ? 'de-foto' : (origen === 'kara' ? 'de-kara' : 'de-ultima'));
-  if (wrap) wrap.classList.add(origen === 'foto' ? 'de-foto-wrap' : (origen === 'kara' ? 'de-kara-wrap' : 'de-ultima-wrap'));
-  el.title = origen === 'foto' ? 'De la foto, verifica'
-    : (origen === 'kara' ? 'Revisado por Kara, confirma' : 'De tu última lectura, verifica');
+  el.classList.add(origen === 'kara' ? 'de-kara' : 'de-ultima');
+  if (wrap) wrap.classList.add(origen === 'kara' ? 'de-kara-wrap' : 'de-ultima-wrap');
+  el.title = origen === 'kara' ? 'Revisado por Kara, confirma' : 'De tu última lectura, verifica';
 }
 function rdPoner(id, valor, origen) {
   const el = $(id);
@@ -351,112 +351,100 @@ function rdAplicarKara(datos) {
   rdValidar();
   return puestos;
 }
-async function rdBuscarRevisionKara() {
+/* Consulta automática de la revisión de Kara: sin botones. Se llama
+ * al enviar el Preregistro y al abrir Registro del día, y se repite
+ * cada 30 segundos mientras siga pendiente y la vista esté abierta.
+ * Al llegar estado='revisada' prellena sola y avisa. */
+let rrPollTimer = null;
+let rrConsultaEnCurso = false;
+let rrRevisionAplicadaId = null;
+let rrClaveConsulta = null;
+function rdVistaRegistroAbierta() {
+  const v = $('view-registro-dia');
+  return !!(v && v.classList.contains('active'));
+}
+function rrDetenerConsulta() {
+  if (rrPollTimer) { clearInterval(rrPollTimer); rrPollTimer = null; }
+}
+async function rdConsultarRevisionKara() {
+  if (rrConsultaEnCurso) return 'en-curso';
   const ingenio = $('reg-ingenio').value;
   const fecha = $('reg-fecha').value || todayMX();
   const tecnico = $('reg-tecnico').value.trim();
-  if (!ingenio) { rrMsg('Elige el ingenio para buscar la revisión de Kara.', 'error'); return; }
+  const clave = `${ingenio}|${fecha}|${tecnico}`;
+  if (clave !== rrClaveConsulta) { rrClaveConsulta = clave; rrRevisionAplicadaId = null; }
+  if (!ingenio) {
+    rdEstadoKara('Esperando revisión de Kara ⏳');
+    rrMsg('Elige el ingenio y la app buscará sola la revisión de Kara.', 'warn');
+    return 'pendiente';
+  }
+  rdEstadoKara('Esperando revisión de Kara ⏳');
   if (typeof testMode !== 'undefined' && testMode) {
-    rrMsg('Modo prueba: no se consulta a Kara. Llena el registro a mano o entra con tu usuario.', 'warn'); return;
+    rrMsg('Modo prueba: la revisión de Kara no se consulta. Llena el registro a mano o entra con tu usuario.', 'warn');
+    return 'pendiente';
   }
-  if (!rrHaySesion()) { rrMsg('Inicia sesión con tu usuario para buscar la revisión de Kara. Mientras, puedes llenar a mano.', 'warn'); return; }
-  if (!navigator.onLine) { rrMsg('Sin internet: no se puede buscar la revisión de Kara. Puedes llenar a mano y guardar; se sube al volver la conexión.', 'warn'); return; }
-  rrMsg('Buscando la revisión de Kara…');
-  await rrSincronizarCola().catch(() => {});
-  let q = sb.from('report_reviews').select('*')
-    .eq('ingenio', ingenio).eq('fecha', fecha)
-    .order('created_at', { ascending: false }).limit(5);
-  if (tecnico) q = q.eq('tecnico', tecnico);
-  const { data, error } = await q;
-  if (error) {
-    rrMsg(/report_reviews|relation|schema cache/i.test(error.message || '')
-      ? 'Todavía no está activa la revisión de Kara en el servidor (falta la tabla report_reviews). Puedes llenar el registro a mano.'
-      : 'No se pudo buscar la revisión: ' + error.message + '. Puedes llenar a mano.', 'warn');
-    return;
+  if (!rrHaySesion()) {
+    rrMsg('Inicia sesión con tu usuario y la app buscará sola la revisión de Kara. Mientras, puedes llenar a mano.', 'warn');
+    return 'pendiente';
   }
-  const filas = data || [];
-  const revisada = filas.find((r) => r.estado === 'revisada' && r.datos);
-  if (revisada) {
-    rdEstadoKara('Revisión de Kara lista ✅ Confirma los datos en verde y llena lo que falte en rojo.', 'info');
-    const puestos = rdAplicarKara(revisada.datos);
-    const faltan = rdValidar();
-    rrMsg(`Kara ya revisó tu foto: se prellenaron ${puestos} dato(s) en verde, confírmalos.` +
-      (faltan ? ` Faltan ${faltan} en rojo: llénalos para poder guardar.` : ' No falta nada: ya puedes guardar.'), 'info');
-    return;
+  if (!navigator.onLine) {
+    rrMsg('Sin internet: la app seguirá buscando sola la revisión de Kara al volver la conexión. Puedes llenar a mano.', 'warn');
+    return 'pendiente';
   }
-  if (filas.some((r) => r.estado === 'pendiente_kara')) {
-    rdEstadoKara('Esperando revisión de Kara ⏳ Tus dos páginas ya están con ella. Toca «Buscar revisión de Kara» en un rato, o llena el registro a mano desde ya.');
-    rrMsg('Tu foto ya está con Kara y aún la está revisando. Vuelve a tocar «Buscar revisión de Kara» en un rato, o llena el registro a mano.', 'warn');
-    return;
+  rrConsultaEnCurso = true;
+  try {
+    await rrSincronizarCola().catch(() => {});
+    let q = sb.from('report_reviews').select('*')
+      .eq('ingenio', ingenio).eq('fecha', fecha)
+      .order('created_at', { ascending: false }).limit(5);
+    if (tecnico) q = q.eq('tecnico', tecnico);
+    const { data, error } = await q;
+    if (error) {
+      rrMsg(/report_reviews|relation|schema cache/i.test(error.message || '')
+        ? 'Todavía no está activa la revisión de Kara en el servidor. Puedes llenar el registro a mano; la app seguirá intentando sola.'
+        : 'No se pudo consultar la revisión todavía; la app seguirá intentando sola. Puedes llenar a mano.', 'warn');
+      return 'pendiente';
+    }
+    const filas = data || [];
+    const revisada = filas.find((r) => r.estado === 'revisada' && r.datos);
+    if (revisada) {
+      rdEstadoKara('Revisión de Kara lista ✅', 'info');
+      if (rrRevisionAplicadaId !== revisada.id) {
+        rrRevisionAplicadaId = revisada.id;
+        const puestos = rdAplicarKara(revisada.datos);
+        const faltan = rdValidar();
+        rrMsg(`Kara ya revisó tus fotos: se prellenaron ${puestos} dato(s) en verde, confírmalos.` +
+          (faltan ? ` Faltan ${faltan} en rojo: llénalos para poder guardar.` : ' No falta nada: ya puedes guardar.'), 'info');
+      }
+      rrDetenerConsulta();
+      return 'revisada';
+    }
+    if (filas.some((r) => r.estado === 'pendiente_kara')) {
+      rrMsg('Kara está revisando tus fotos. Esta pantalla se actualiza sola en cuanto termine; también puedes llenar a mano desde ya.', 'warn');
+    } else {
+      rrMsg('Kara aún no tiene una foto tuya de este ingenio y fecha. Súbela en Preregistro, o llena el registro a mano. La app seguirá buscando sola mientras esta pantalla esté abierta.', 'warn');
+    }
+    return 'pendiente';
+  } catch (e) {
+    rrMsg('No se pudo consultar la revisión todavía; la app seguirá intentando sola. Puedes llenar a mano.', 'warn');
+    return 'pendiente';
+  } finally {
+    rrConsultaEnCurso = false;
   }
-  rrMsg('Kara aún no tiene una foto tuya de este ingenio y fecha. Súbela en Preregistro, o llena el registro a mano.', 'warn');
 }
-
-/* ---------- OCR de respaldo (Tesseract.js bajo demanda, solo con red) ---------- */
-function rdCargarTesseract() {
-  if (window.Tesseract) return Promise.resolve(window.Tesseract);
-  return new Promise((resolve, reject) => {
-    const sc = document.createElement('script');
-    sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-    sc.onload = () => resolve(window.Tesseract);
-    sc.onerror = () => reject(new Error('No se pudo cargar el lector de fotos (sin internet).'));
-    document.head.appendChild(sc);
-  });
-}
-async function rdOcr(blob) {
-  if (!navigator.onLine) throw new Error('Sin internet: no se puede leer la foto automáticamente.');
-  const T = await rdCargarTesseract();
-  const { data } = await T.recognize(blob, 'spa');
-  return (data && data.text) || '';
-}
-function rdNum(txt) {
-  const n = parseFloat(String(txt).replace(',', '.'));
-  return isNaN(n) ? null : n;
-}
-function rdBuscar(texto, patrones) {
-  for (const re of patrones) {
-    const m = texto.match(re);
-    if (m) { const n = rdNum(m[1]); if (n !== null) return n; }
-  }
-  return null;
-}
-/* Extrae patrones evidentes; todo queda marcado "de la foto, verifica". */
-function rdAplicarOcr(textoCrudo) {
-  const t = ' ' + String(textoCrudo || '').toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, ' ') + ' ';
-  let puestos = 0;
-  const poner = (id, valor) => { if (valor !== null && rdPoner(id, valor, 'foto')) puestos++; };
-  poner('rd-med-trasvase', rdBuscar(t, [/trasvase[^0-9]{0,25}(\d+[.,]?\d*)/]));
-  poner('rd-med-coronas', rdBuscar(t, [/coronas?[^0-9]{0,25}(\d+[.,]?\d*)\s*(cm|kg|pulg)/, /coronas?\s+(\d+[.,]?\d*)/]));
-  poner('rd-med-farval1', rdBuscar(t, [/farval\s*1[^0-9]{0,25}(\d+[.,]?\d*)/]));
-  poner('rd-med-farval2', rdBuscar(t, [/farval\s*2[^0-9]{0,25}(\d+[.,]?\d*)/]));
-  poner('rd-inv-46k', rdBuscar(t, [/(\d+)\s*tambos?\s*46\s*k/, /46\s*k[^0-9]{0,15}(\d+)\s*tambos?/]));
-  poner('rd-inv-ntx', rdBuscar(t, [/(\d+)\s*tambos?\s*ntx/, /ntx[^0-9]{0,15}(\d+)\s*tambos?/]));
-  poner('rd-inv-25000', rdBuscar(t, [/(\d+)\s*tambos?\s*25000/, /25000[^0-9]{0,15}(\d+)\s*tambos?/]));
-  poner('reg-presion', rdBuscar(t, [/presion[^0-9]{0,20}(\d+[.,]?\d*)/]));
-  poner('reg-consumo-dia', rdBuscar(t, [/consumo[^0-9]{0,30}(\d+[.,]?\d*)\s*kg/]));
-  const fecha = t.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})/);
-  if (fecha) {
-    const f = `${fecha[3]}-${fecha[2].padStart(2, '0')}-${fecha[1].padStart(2, '0')}`;
-    if (rdPoner('reg-fecha', f, 'foto')) puestos++;
-  }
-  // Temperaturas: secuencia de números plausibles (25–110) en orden de lectura.
-  const candidatos = (t.match(/\d+[.,]?\d*/g) || [])
-    .map(rdNum).filter((n) => n !== null && n >= 25 && n <= 110);
-  // La foto sigue el orden del formato, no el recorrido de captura:
-  // se asigna por molino 1→N, posición del formato y Libre antes que Cople.
-  const ordenPos = POSITIONS.map((p) => p.db);
-  const celdas = [...document.querySelectorAll('#reg-temps input')].sort((a, b) =>
-    (Number(a.dataset.molino) - Number(b.dataset.molino)) ||
-    (ordenPos.indexOf(a.dataset.pos) - ordenPos.indexOf(b.dataset.pos)) ||
-    ((a.dataset.side === 'Libre' ? 0 : 1) - (b.dataset.side === 'Libre' ? 0 : 1)));
-  if (candidatos.length >= 10 && celdas.length) {
-    celdas.forEach((inp, i) => {
-      if (i < candidatos.length) { inp.value = candidatos[i]; rdMarcar(inp, 'foto'); puestos++; }
-    });
-  }
-  rdValidar();
-  return puestos;
+function rrIniciarConsultaAutomatica() {
+  // Consulta inmediata + cada 30 s mientras esté pendiente y la
+  // vista Registro del día siga abierta.
+  rdConsultarRevisionKara().then((estado) => {
+    if (estado === 'revisada') rrDetenerConsulta();
+  }).catch(() => {});
+  if (rrPollTimer) return;
+  rrPollTimer = setInterval(() => {
+    if (!rdVistaRegistroAbierta()) { rrDetenerConsulta(); return; }
+    rdConsultarRevisionKara().then((estado) => {
+      if (estado === 'revisada') rrDetenerConsulta();
+    }).catch(() => {});
+  }, 30000);
 }
 
 /* ---------- Guardar foto (cola de Fotos de reportes) y pasar ---------- */
@@ -491,9 +479,10 @@ async function preGuardarYPasar() {
     : 'Fotos guardadas en tu teléfono. Kara las revisará en cuanto se puedan enviar (internet y sesión); te avisamos cuando el Registro del día esté prellenado.';
   preMsg(aviso);
   rdPrefillBase();
-  rdEstadoKara('Esperando revisión de Kara ⏳ Ya tiene tus dos páginas. Abajo están todas las secciones del registro; toca «Buscar revisión de Kara» en un rato, o llena a mano desde ya.');
+  rdEstadoKara('Esperando revisión de Kara ⏳');
   showView('registro-dia');
-  rrMsg(aviso + ' Cuando Kara termine, toca «Buscar revisión de Kara». También puedes llenar a mano desde ya.', enServidor ? 'info' : 'warn');
+  rrIniciarConsultaAutomatica();
+  rrMsg(aviso + ' Esta pantalla se actualiza sola en cuanto Kara termine. También puedes llenar a mano desde ya.', enServidor ? 'info' : 'warn');
   rdValidar();
 }
 
@@ -559,27 +548,14 @@ function rdSnapshot() {
     preGuardarYPasar().catch((e) => preMsg('Error: ' + (e.message || e), 'error')));
   $('pre-sin-foto').addEventListener('click', () => {
     rdPrefillBase();
-    rdEstadoKara('Captura manual: no enviaste foto. Llena todas las secciones; lo que falte queda en rojo.');
+    rdEstadoKara('Esperando revisión de Kara ⏳');
     showView('registro-dia');
+    rrIniciarConsultaAutomatica();
   });
-  const btnKara = $('rd-buscar-kara');
-  if (btnKara) btnKara.addEventListener('click', () =>
-    rdBuscarRevisionKara().catch((e) => rrMsg('Error buscando la revisión: ' + (e.message || e) + '. Puedes llenar a mano.', 'error')));
-  const btnOcr = $('rd-ocr-respaldo');
-  if (btnOcr) btnOcr.addEventListener('click', async () => {
-    // Respaldo secundario: lector automático. El camino principal es Kara.
-    if (!rdFotoItem || !rdFotoItem.blob) { rrMsg('Primero sube la foto en Preregistro. El lector automático es solo un respaldo; Kara lee mejor tu letra.', 'warn'); return; }
-    rrMsg('Leyendo la foto con el lector automático (respaldo)… La letra a mano puede no leerse; verifica cada dato en amarillo.');
-    try {
-      const texto = await rdOcr(rdFotoItem.blob);
-      const puestos = rdAplicarOcr(texto);
-      rrMsg(puestos ? `El lector automático puso ${puestos} dato(s) en amarillo, verifícalos. Faltan ${rdValidar()} en rojo.`
-        : 'El lector automático no pudo leer la letra. Espera la revisión de Kara o llena a mano.', 'warn');
-    } catch (e) {
-      rrMsg('No se pudo usar el lector automático (' + (e.message || e) + '). Espera la revisión de Kara o llena a mano.', 'warn');
-    }
+  window.addEventListener('online', () => {
+    rrSincronizarCola().catch(() => {});
+    if (rdVistaRegistroAbierta()) rrIniciarConsultaAutomatica();
   });
-  window.addEventListener('online', () => rrSincronizarCola().catch(() => {}));
   rrSincronizarCola().catch(() => {});
 
   // Validación en tiempo real + quitar marca de origen al corregir a mano.
@@ -610,7 +586,18 @@ function rdSnapshot() {
   }, true);
   // Tras guardar (app.js resetea el formulario): revalidar y confirmar en simple.
   document.querySelectorAll('#nav button[data-view]').forEach((b) =>
-    b.addEventListener('click', () => setTimeout(rdValidar, 50)));
+    b.addEventListener('click', () => setTimeout(() => {
+      rdValidar();
+      if (b.dataset.view === 'registro-dia') rrIniciarConsultaAutomatica();
+      else rrDetenerConsulta();
+    }, 50)));
+  // Si cambia ingenio/fecha/técnico/tándem con la vista abierta, consultar de nuevo sola.
+  ['reg-ingenio', 'reg-fecha', 'reg-tecnico', 'reg-tandem'].forEach((cid) => {
+    const el = $(cid);
+    if (el) el.addEventListener('change', () => {
+      if (rdVistaRegistroAbierta()) rrIniciarConsultaAutomatica();
+    });
+  });
   new MutationObserver(() => {
     const t = $('sync-msg').textContent || '';
     if (/guardado/i.test(t)) {

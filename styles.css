@@ -70,12 +70,10 @@ footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
 .cg-botones{display:flex;flex-direction:column;gap:4px;margin-top:14px}
 .cg-botones .btn{width:100%;margin:4px 0 0;padding:14px;font-size:17px}
 
-/* Registro del día: faltante en rojo, de la foto en amarillo */
+/* Registro del día: faltante en rojo, revisado por Kara en verde */
 .campo-falta{border:2px solid var(--bad)!important;background:#fdecea!important}
 .temp-cell.campo-falta-wrap{border-color:var(--bad);background:#fdecea}
-.de-foto{border:2px solid #d9a400!important;background:#fff8e1!important}
 .de-ultima{border:2px solid #7fb2e0!important;background:#eef6fd!important}
-.de-foto-wrap::after{content:"de la foto, verifica";display:block;font-size:11px;font-weight:700;color:#8a6d00}
 .de-ultima-wrap::after{content:"última lectura, verifica";display:block;font-size:11px;font-weight:700;color:#2c5f8a}
 .de-kara{border:2px solid #2e9e5b!important;background:#eaf7ef!important}
 .temp-cell.de-kara-wrap{border-color:#2e9e5b;background:#eaf7ef}

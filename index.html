@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
 <header class="topbar">
@@ -50,7 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v7</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v8</p>
   </div>
 </div>
 
@@ -133,9 +133,8 @@
     <section id="view-registro-dia" class="view">
       <div class="card"><h2>Registro del día</h2>
         <p class="muted">Kara revisa la foto de tu preregistro y prellena estos datos. <strong>Verde = revisado por Kara, confirma.</strong> <strong>Rojo = falta o está mal: llénalo.</strong> No se puede guardar hasta que no quede nada en rojo. Si Kara aún no termina, puedes llenar a mano.</p>
-        <button id="rd-buscar-kara" class="btn btn-primary" type="button" style="width:100%">Buscar revisión de Kara</button>
-        <button id="rd-ocr-respaldo" class="btn btn-ghost" type="button" style="width:100%">Leer foto automáticamente (respaldo, Kara lee mejor)</button>
-        <p id="rd-estado-kara" class="notice warn">Sin foto enviada todavía. Sube las dos páginas en Preregistro o llena el registro a mano.</p>
+        <p id="rd-estado-kara" class="notice warn">Esperando revisión de Kara ⏳</p>
+        <p class="muted small">Kara revisa tus fotos automáticamente: esta pantalla se actualiza sola en cuanto termine, sin tocar ningún botón.</p>
         <p id="rd-kara-msg" class="notice info hidden"></p>
         <div id="rd-fotos-wrap" class="grid2 hidden">
           <figure style="margin:0"><img id="rd-foto-p1" class="photo-preview" alt="Página 1 del reporte"><figcaption class="muted small"><strong>Página 1</strong> — Temperaturas, ciclos, inventario y consumo</figcaption></figure>
@@ -421,11 +420,11 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=7"></script>
-<script src="app.js?v=7"></script>
-<script src="usuarios.js?v=7"></script>
-<script src="modulos.js?v=7"></script>
-<script src="preregistro.js?v=7"></script>
+<script src="config.js?v=8"></script>
+<script src="app.js?v=8"></script>
+<script src="usuarios.js?v=8"></script>
+<script src="modulos.js?v=8"></script>
+<script src="preregistro.js?v=8"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la
