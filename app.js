@@ -225,13 +225,15 @@ async function showApp() {
   $('logout-btn').textContent = testMode ? 'Salir del modo prueba' : 'Salir';
   const pill = $('user-pill');
   pill.style.display = '';
-  pill.textContent = testMode ? 'Prueba · Modo prueba' : (currentProfile ? currentProfile.full_name : (currentUser.email || ''));
+  pill.textContent = testMode ? 'Prueba · Modo prueba' : ((typeof identidadGuardada === 'function' && identidadGuardada()) ? identidadGuardada().nombre : (currentProfile ? currentProfile.full_name : (currentUser.email || '')));
   await loadReferenceData();
   buildSelectors();
   showView('hoy');
   await loadHoy();
   await updateSyncBar();
   subscribeRealtime();
+  if (typeof pintarAdmin === 'function') pintarAdmin();
+  if (typeof aplicarAsignacion === 'function') aplicarAsignacion();
   if (navigator.onLine) flushOutbox();
 }
 function showLogin() {
@@ -256,17 +258,7 @@ async function exitTestMode() {
 }
 $('test-mode-btn').addEventListener('click', enterTestMode);
 $('exit-test-btn').addEventListener('click', exitTestMode);
-$('login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const err = $('login-error'); err.classList.add('hidden');
-  const { data, error } = await sb.auth.signInWithPassword({
-    email: $('login-email').value.trim(), password: $('login-password').value,
-  });
-  if (error) { err.textContent = 'No se pudo entrar: ' + error.message; err.classList.remove('hidden'); return; }
-  currentUser = data.user;
-  await loadProfile();
-  showApp();
-});
+/* Login: usuarios precargados en usuarios.js */
 $('logout-btn').addEventListener('click', async () => {
   if (testMode) { await exitTestMode(); return; }
   await sb.auth.signOut(); currentUser = null; currentProfile = null; showLogin();
@@ -843,6 +835,12 @@ if (!('serviceWorker' in navigator)) $('install-hint').classList.remove('hidden'
   try { restoredTest = localStorage.getItem(TEST_MODE_KEY) === '1'; } catch (e) { /* private mode */ }
   if (restoredTest) { await enterTestMode(); return; }
   const { data } = await sb.auth.getSession();
-  if (data && data.session) { currentUser = data.session.user; await loadProfile(); showApp(); }
+  if (data && data.session) {
+    // Sesión persistente: entra directo, salvo desbloqueo biométrico activo.
+    let bio = null; try { bio = JSON.parse(localStorage.getItem('laapsa_biometrico_v1') || 'null'); } catch (e) {}
+    let bioOk = false; try { bioOk = sessionStorage.getItem('laapsa_bio_ok') === '1'; } catch (e) {}
+    if (bio && !bioOk) { showLogin(); }
+    else { currentUser = data.session.user; await loadProfile(); showApp(); }
+  }
   else showLogin();
 })();

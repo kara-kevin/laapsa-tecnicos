@@ -28,17 +28,23 @@
 <!-- Login view -->
 <div id="login-view">
   <div class="login-card">
-    <h2 style="color:#003E7E;margin-top:0">Iniciar sesión</h2>
-    <p class="muted">Usa tu correo y contraseña de LAAPSA (Supabase Auth). Sin sesión no se ve ningún dato.</p>
+    <h2 id="login-titulo" style="color:#003E7E;margin-top:0">Crea tu contraseña</h2>
+    <p id="login-ayuda" class="muted">Elige tu nombre. La primera vez creas tu contraseña; después solo la ingresas. La app recuerda quién eres en este teléfono.</p>
     <form id="login-form">
-      <label for="login-email">Correo</label>
-      <input id="login-email" type="email" required autocomplete="username" placeholder="tu@laapsa.com.mx">
+      <label for="login-usuario">Tu nombre</label>
+      <select id="login-usuario" required></select>
       <label for="login-password">Contraseña</label>
-      <input id="login-password" type="password" required autocomplete="current-password">
-      <button class="btn btn-primary" type="submit" style="width:100%;margin-top:14px">Entrar</button>
+      <input id="login-password" type="password" required minlength="8" autocomplete="new-password">
+      <div id="login-confirm-wrap">
+        <label for="login-confirm">Repite tu contraseña</label>
+        <input id="login-confirm" type="password" minlength="8" autocomplete="new-password">
+      </div>
+      <button id="login-submit" class="btn btn-primary" type="submit" style="width:100%;margin-top:14px">Crear contraseña y entrar</button>
     </form>
+    <button id="login-toggle" class="btn btn-ghost" type="button" style="width:100%">Ya tengo contraseña (ya entré antes)</button>
+    <button id="bio-entrar" class="btn btn-yellow hidden" type="button" style="width:100%">Desbloquear con huella / rostro</button>
     <p id="login-error" class="notice error hidden"></p>
-    <p class="muted small">¿Olvidaste tu contraseña? Pídele a Kevin o a Federico que la restablezcan en Supabase (Authentication → Users). No compartas contraseñas por chat.</p>
+    <p class="muted small">¿Olvidaste tu contraseña? Pídele a Kevin o a Federico que la restablezcan. Las contraseñas no se pueden ver, quedan cifradas.</p>
     <hr>
     <button id="test-mode-btn" class="btn btn-ghost" type="button" style="width:100%">Probar sin cuenta (modo prueba)</button>
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
@@ -60,6 +66,7 @@
       <button data-view="fotos" type="button">Fotos de reportes</button>
       <button data-view="reporte" type="button">Reporte</button>
       <button data-view="checador" type="button">Checador</button>
+      <button id="nav-admin" data-view="admin" class="hidden" type="button">Usuarios</button>
       <button id="logout-btn" type="button" style="margin-left:auto">Salir</button>
     </div>
   </nav>
@@ -309,6 +316,17 @@
       <div class="card"><h2>Entradas y salidas de hoy</h2><div id="chk-hoy">—</div></div>
       <div class="card"><h2>Historial — toda la zafra</h2><div id="chk-historial">—</div></div>
     </section>
+    <section id="view-admin" class="view">
+      <div class="card"><h2>Usuarios</h2>
+        <p class="muted">Solo administradores. Las contraseñas no se pueden ver: quedan cifradas en Supabase. Si un técnico la olvida, se restablece desde el panel y se le comparte una temporal.</p>
+        <div id="admin-usuarios">—</div>
+      </div>
+    </section>
+    <div id="bio-oferta" class="notice info hidden">
+      <strong>¿Activar huella / rostro?</strong> Para desbloquear la app en este teléfono sin escribir tu contraseña.
+      <div><button id="bio-activar" class="btn btn-primary" type="button">Activar huella / rostro</button>
+      <button id="bio-ahora-no" class="btn btn-ghost" type="button">Ahora no</button></div>
+    </div>
   </main>
   <footer>
     <div class="bar"></div>
@@ -320,6 +338,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
+<script src="usuarios.js"></script>
 <script src="modulos.js"></script>
 <script>
   if ('serviceWorker' in navigator) {

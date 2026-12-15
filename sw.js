@@ -4,12 +4,13 @@
  * (see app.js outbox) and is synced when the phone is back online.
  * Bump CACHE_NAME on every release so users get the new shell.
  */
-const CACHE_NAME = 'laapsa-servicio-tecnico-v2';
+const CACHE_NAME = 'laapsa-servicio-tecnico-v3';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './usuarios.js',
   './modulos.js',
   './config.js',
   './manifest.webmanifest',
