@@ -324,24 +324,43 @@ function buildSelectors() {
   updatePumpOptions();
   buildTempGrid();
 }
-$('reg-ingenio').addEventListener('change', () => {
+function sincronizarTandemRegistro() {
   const ing = INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
-  $('reg-tandem-wrap').classList.toggle('hidden', !(ing && ing.name === 'Tala'));
+  const esTala = !!(ing && ing.name === 'Tala');
+  $('reg-tandem-wrap').classList.toggle('hidden', !esTala);
+  $('reg-tandem').required = esTala;
+  if (esTala && ing.tandem) $('reg-tandem').value = ing.tandem;
+  if (!esTala) $('reg-tandem').value = '';
+  return ing;
+}
+$('reg-ingenio').addEventListener('change', () => {
+  const ing = sincronizarTandemRegistro();
   if (ing) $('reg-tecnico').value = ing.tecnico || '';
   updatePumpOptions();
   buildTempGrid();
+  if (typeof rdBuildChecklist === 'function') rdBuildChecklist();
+  if (typeof rdValidar === 'function') rdValidar();
 });
 $('reg-tandem').addEventListener('change', () => {
   const t = $('reg-tandem').value;
   const ing = INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
-  if (ing) $('reg-tecnico').value = ing.tecnico || '';
+  if (ing) {
+    // El selector de ingenio y el de tándem dicen lo mismo: Tala B = 5 molinos.
+    $('reg-ingenio').value = ingenioKey(ing);
+    $('reg-tecnico').value = ing.tecnico || '';
+  }
+  $('reg-tandem').required = true;
+  updatePumpOptions();
   buildTempGrid();
+  if (typeof rdBuildChecklist === 'function') rdBuildChecklist();
+  if (typeof rdValidar === 'function') rdValidar();
 });
 function currentIngenio() {
   const sel = $('reg-ingenio').value;
   if (!sel) return null;
   if (sel.startsWith('Tala')) {
-    const t = $('reg-tandem').value || 'A';
+    const t = $('reg-tandem').value;
+    if (!t) return null; // tándem obligatorio: sin elegir no hay molinos
     return INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
   }
   return INGENIOS.find((i) => ingenioKey(i) === sel);
@@ -374,7 +393,10 @@ function buildTempGrid() {
   // Conserva lo ya capturado al reconstruir por cambio de lado de inicio;
   // al cambiar de ingenio no se arrastran temperaturas del anterior.
   const previos = {};
-  if (ing && wrap.dataset.ingenio === ingenioKey(ing)) {
+  if (ing && (wrap.dataset.ingenio === ingenioKey(ing) ||
+      (ing.name === 'Tala' && String(wrap.dataset.ingenio || '').startsWith('Tala')))) {
+    // Al cambiar A↔B se conserva lo capturado de molinos 1-5; el molino 6
+    // simplemente no se reconstruye en B y no se arrastra ni se valida.
     wrap.querySelectorAll('input').forEach((inp) => {
       if (inp.value !== '') previos[`${inp.dataset.molino}|${inp.dataset.pos}|${inp.dataset.side}`] = inp.value;
     });
@@ -382,7 +404,7 @@ function buildTempGrid() {
   wrap.innerHTML = '';
   wrap.dataset.ingenio = ing ? ingenioKey(ing) : '';
   const note = $('reg-temp-note');
-  if (!ing) { note.textContent = 'Elige un ingenio para ver sus chumaceras.'; return; }
+  if (!ing) { note.textContent = $('reg-ingenio').value.startsWith('Tala') ? 'Elige el tándem de Tala: A tiene 6 molinos y B tiene 5 molinos.' : 'Elige un ingenio para ver sus chumaceras.'; return; }
   const n = ing.molinos;
   const ladoInicio = tempLadoInicio();
   const otroLado = ladoInicio === 'Libre' ? 'Cople' : 'Libre';

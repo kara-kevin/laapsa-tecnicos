@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <header class="topbar">
@@ -50,7 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v6</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v7</p>
   </div>
 </div>
 
@@ -97,6 +97,11 @@
       <div class="card"><h2>Preregistro — Foto del reporte a mano</h2>
         <p class="muted">Toma las fotos de las <strong>dos páginas</strong> del reporte que llenaste a mano (rutina FOR-021.5) y envíaselas a <strong>Kara</strong>: ella lee tu letra, revisa las cuentas y prellena el <strong>Registro del día</strong>. Tú solo confirmas o corriges lo que falte en rojo.</p>
         <label for="pre-ingenio">Ingenio</label><select id="pre-ingenio" required></select>
+        <div id="pre-tandem-wrap" class="hidden">
+          <label for="pre-tandem">Tándem (Tala) — obligatorio</label>
+          <select id="pre-tandem"><option value="">Elige el tándem</option><option value="A">Tándem A · 6 molinos</option><option value="B">Tándem B · 5 molinos</option></select>
+          <p class="muted small">El tándem B de Tala tiene 5 molinos, como en su formato FOR-021.5.</p>
+        </div>
         <div class="grid2">
           <div><label for="pre-fecha">Fecha del reporte</label><input id="pre-fecha" type="date" required></div>
           <div><label for="pre-tecnico">Técnico</label><input id="pre-tecnico" list="tecnicos-list" required placeholder="Tu nombre"></div>
@@ -130,8 +135,13 @@
         <p class="muted">Kara revisa la foto de tu preregistro y prellena estos datos. <strong>Verde = revisado por Kara, confirma.</strong> <strong>Rojo = falta o está mal: llénalo.</strong> No se puede guardar hasta que no quede nada en rojo. Si Kara aún no termina, puedes llenar a mano.</p>
         <button id="rd-buscar-kara" class="btn btn-primary" type="button" style="width:100%">Buscar revisión de Kara</button>
         <button id="rd-ocr-respaldo" class="btn btn-ghost" type="button" style="width:100%">Leer foto automáticamente (respaldo, Kara lee mejor)</button>
+        <p id="rd-estado-kara" class="notice warn">Sin foto enviada todavía. Sube las dos páginas en Preregistro o llena el registro a mano.</p>
         <p id="rd-kara-msg" class="notice info hidden"></p>
-        <img id="rd-foto-preview" class="photo-preview hidden" alt="Foto del reporte del preregistro">
+        <div id="rd-fotos-wrap" class="grid2 hidden">
+          <figure style="margin:0"><img id="rd-foto-p1" class="photo-preview" alt="Página 1 del reporte"><figcaption class="muted small"><strong>Página 1</strong> — Temperaturas, ciclos, inventario y consumo</figcaption></figure>
+          <figure style="margin:0"><img id="rd-foto-p2" class="photo-preview" alt="Página 2 del reporte"><figcaption class="muted small"><strong>Página 2</strong> — Checklist SI/NO por molino</figcaption></figure>
+        </div>
+        <p class="muted small">Secciones de este registro: <a href="#rd-sec-temperaturas">Temperaturas</a> · <a href="#rd-sec-ciclos">Ciclos</a> · <a href="#rd-sec-inventario">Inventario</a> · <a href="#rd-sec-medidas">Medidas</a> · <a href="#rd-sec-consumo">Consumo</a> · <a href="#rd-sec-checklist">Checklist página 2</a> · <a href="#rd-sec-observaciones">Observaciones</a></p>
         <form id="registrar-form">
           <div class="grid2">
             <div><label for="reg-fecha">Fecha</label><input id="reg-fecha" type="date" required></div>
@@ -140,15 +150,16 @@
           <label for="reg-ingenio">Ingenio</label>
           <select id="reg-ingenio" required></select>
           <div id="reg-tandem-wrap" class="hidden">
-            <label for="reg-tandem">Tándem (Tala)</label>
-            <select id="reg-tandem"><option value="A">Tándem A · 6 molinos</option><option value="B">Tándem B · 5 molinos</option></select>
+            <label for="reg-tandem">Tándem (Tala) — obligatorio</label>
+            <select id="reg-tandem"><option value="">Elige el tándem</option><option value="A">Tándem A · 6 molinos</option><option value="B">Tándem B · 5 molinos</option></select>
+            <p class="muted small">El tándem B de Tala tiene 5 molinos, como en su formato FOR-021.5.</p>
           </div>
           <label for="reg-tecnico">Técnico</label>
           <input id="reg-tecnico" list="tecnicos-list" required placeholder="Escribe o elige el técnico">
           <datalist id="tecnicos-list"></datalist>
           <p class="muted small">El técnico se prellena al cambiar de ingenio y se puede modificar.</p>
 
-          <h3>Temperaturas (°C) — chumaceras</h3>
+          <h3 id="rd-sec-temperaturas">Temperaturas (°C) — chumaceras</h3>
           <p id="reg-temp-note" class="muted small"></p>
           <label for="reg-temp-lado-inicio">¿Por qué lado empiezas?</label>
           <select id="reg-temp-lado-inicio">
@@ -158,7 +169,7 @@
           <p class="muted small">La lista sigue tu recorrido rodeando el tándem: un lado completo del molino 1 al último y de regreso por el otro lado. En cada molino: Bagacera, Superior, Cañera, 4ª Maza y Donelly, como en el formato. Pulsa Enter / siguiente para avanzar a la próxima casilla.</p>
           <div id="reg-temps" class="temp-grid"></div>
 
-          <h3>Apartado 3 — Chumaceras · Farval</h3>
+          <h3 id="rd-sec-ciclos">Apartado 3 — Chumaceras · Farval (ciclos y tiempos)</h3>
           <label for="reg-bomba">Bomba en servicio</label>
           <select id="reg-bomba"></select>
           <div class="grid3">
@@ -188,14 +199,14 @@
             <div><label for="rd-coronas-descanso">Descanso coronas (min)</label><input id="rd-coronas-descanso" type="number" min="0" required></div>
           </div>
 
-          <h3>Inventario en almacén (tambos)</h3>
+          <h3 id="rd-sec-inventario">Inventario en almacén (tambos)</h3>
           <div class="grid3">
             <div><label for="rd-inv-46k">Tambos 46K</label><input id="rd-inv-46k" type="number" min="0" step="1" required></div>
             <div><label for="rd-inv-ntx">Tambos NTX</label><input id="rd-inv-ntx" type="number" min="0" step="1" required></div>
             <div><label for="rd-inv-25000">Tambos 25000</label><input id="rd-inv-25000" type="number" min="0" step="1" required></div>
           </div>
 
-          <h3>Medidas de hoy</h3>
+          <h3 id="rd-sec-medidas">Medidas de hoy</h3>
           <label for="rd-unidad">Unidad de las medidas</label>
           <select id="rd-unidad" required><option value="cm">Centímetros (cm)</option><option value="pulgadas">Pulgadas</option></select>
           <div class="grid2">
@@ -204,14 +215,16 @@
             <div><label for="rd-med-farval1">Farval 1</label><input id="rd-med-farval1" type="number" step="0.1" min="0" required></div>
             <div><label for="rd-med-farval2">Farval 2</label><input id="rd-med-farval2" type="number" step="0.1" min="0" required></div>
           </div>
+          <h3 id="rd-sec-consumo">Consumo</h3>
           <label for="rd-consumo-calc">Consumo calculado (kg/día, de Consumo guiado)</label>
           <input id="rd-consumo-calc" type="number" step="0.1" min="0" required placeholder="Se calcula con tus lecturas guiadas; verifícalo">
           <p class="muted small">Si aún no mediste en Consumo guiado, escribe el consumo del día en kg. Sin este dato no se puede guardar.</p>
 
-          <h3>Checklist página 2 — SI/NO por molino y posición</h3>
+          <h3 id="rd-sec-checklist">Checklist página 2 — SI/NO por molino y posición</h3>
           <p class="muted small">Como en la página 2 del formato: en cada chumacera marca SI o NO en cada punto. Kara lo prellena desde tu foto (en verde); lo que falte queda en rojo y no se puede guardar incompleto.</p>
           <button id="rd-checklist-todo-no" class="btn btn-ghost" type="button">Marcar todo NO (y corregir donde haya SI)</button>
           <div id="rd-checklist-p2"></div>
+          <h3 id="rd-sec-observaciones">Observaciones</h3>
           <label for="reg-notas">Observaciones</label>
           <textarea id="reg-notas" required placeholder="Observaciones del día. Si no hubo novedad, escribe: Sin novedad"></textarea>
           <p id="rd-msg" class="notice warn">Revisando datos…</p>
@@ -408,11 +421,11 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=6"></script>
-<script src="app.js?v=6"></script>
-<script src="usuarios.js?v=6"></script>
-<script src="modulos.js?v=6"></script>
-<script src="preregistro.js?v=6"></script>
+<script src="config.js?v=7"></script>
+<script src="app.js?v=7"></script>
+<script src="usuarios.js?v=7"></script>
+<script src="modulos.js?v=7"></script>
+<script src="preregistro.js?v=7"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la

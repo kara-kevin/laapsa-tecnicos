@@ -16,6 +16,7 @@ const RR_COLA_KEY = 'laapsa_report_reviews_cola_v1';
 let preBlobP1 = null;
 let preBlobP2 = null;
 let rdFotoItem = null;
+let rdFotoItemP2 = null;
 
 function preMsg(txt, clase) {
   const el = $('pre-msg'); if (!el) return;
@@ -57,8 +58,38 @@ const RD_CHECK_ITEMS = [
   { key: 'mecanico', label: 'Problema mecánico' },
 ];
 function rdMolinosActual() {
-  const ing = INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
+  // currentIngenio() respeta el selector de tándem: Tala B = 5 molinos.
+  const ing = (typeof currentIngenio === 'function') ? currentIngenio()
+    : INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
   return ing ? ing.molinos : 0;
+}
+function rdEstadoKara(txt, clase) {
+  const el = $('rd-estado-kara'); if (!el) return;
+  el.textContent = txt;
+  el.className = 'notice ' + (clase || 'warn');
+}
+function rdMostrarFotos(itemP1, itemP2) {
+  const wrap = $('rd-fotos-wrap'); if (!wrap) return;
+  const poner = (id, item) => {
+    const img = $(id); if (!img) return;
+    if (item && item.blob) { img.src = URL.createObjectURL(item.blob); img.classList.remove('hidden'); }
+  };
+  poner('rd-foto-p1', itemP1);
+  poner('rd-foto-p2', itemP2);
+  if (itemP1 || itemP2) wrap.classList.remove('hidden');
+}
+/* Tándem de Tala en Preregistro: visible y obligatorio si el ingenio es
+ * Tala; el selector de ingenio y el de tándem dicen lo mismo. */
+function sincronizarTandemPre() {
+  const sel = $('pre-ingenio'); const wrap = $('pre-tandem-wrap'); const tan = $('pre-tandem');
+  if (!sel || !wrap || !tan) return null;
+  const ing = INGENIOS.find((i) => ingenioKey(i) === sel.value);
+  const esTala = !!(ing && ing.name === 'Tala');
+  wrap.classList.toggle('hidden', !esTala);
+  tan.required = esTala;
+  if (esTala && ing.tandem) tan.value = ing.tandem;
+  if (!esTala) tan.value = '';
+  return ing;
 }
 function rdChecklistValores() {
   const valores = {};
@@ -160,6 +191,10 @@ function rdPrefillBase() {
   if ($('pre-ingenio').value) {
     $('reg-ingenio').value = $('pre-ingenio').value;
     $('reg-ingenio').dispatchEvent(new Event('change'));
+    if ($('pre-tandem') && $('pre-tandem').value && $('reg-tandem').value !== $('pre-tandem').value) {
+      $('reg-tandem').value = $('pre-tandem').value;
+      $('reg-tandem').dispatchEvent(new Event('change'));
+    }
   }
   if ($('pre-fecha').value) $('reg-fecha').value = $('pre-fecha').value;
   const tecnico = $('pre-tecnico').value.trim() || (id && id.nombre) || '';
@@ -270,13 +305,25 @@ function rdAplicarKara(datos) {
   const campos = (datos.campos && typeof datos.campos === 'object') ? datos.campos : datos;
   const temps = (datos.temps && typeof datos.temps === 'object') ? datos.temps : (campos.temps || {});
   let puestos = 0;
-  // Ingenio primero: reconstruye las casillas de temperatura.
-  if (campos['reg-ingenio'] && $('reg-ingenio').value !== campos['reg-ingenio']) {
-    $('reg-ingenio').value = campos['reg-ingenio'];
+  // Ingenio y tándem primero: reconstruyen temperaturas y checklist con
+  // el número correcto de molinos (Tala B = 5; un molino 6 en datos de
+  // Kara simplemente no tiene casilla y no se aplica ni se valida).
+  const tandemKara = campos['reg-tandem'] || datos.tandem || null;
+  let ingenioKara = campos['reg-ingenio'] || null;
+  if (tandemKara && (!ingenioKara || String(ingenioKara).startsWith('Tala'))) {
+    ingenioKara = `Tala · Tándem ${tandemKara}`;
+  }
+  if (ingenioKara && $('reg-ingenio').value !== ingenioKara) {
+    $('reg-ingenio').value = ingenioKara;
     $('reg-ingenio').dispatchEvent(new Event('change'));
   }
+  if (tandemKara && $('reg-tandem').value !== tandemKara) {
+    $('reg-tandem').value = tandemKara;
+    $('reg-tandem').dispatchEvent(new Event('change'));
+  }
   Object.entries(campos).forEach(([cid, valor]) => {
-    if (cid === 'temps' || valor === null || valor === undefined || valor === '') return;
+    if (cid === 'temps' || cid === 'checklist' || cid === 'reg-ingenio' || cid === 'reg-tandem' ||
+        valor === null || valor === undefined || valor === '') return;
     const el = $(cid);
     if (!el) return;
     if (el.type === 'checkbox') { el.checked = !!valor; rdMarcar(el, 'kara'); puestos++; return; }
@@ -330,6 +377,7 @@ async function rdBuscarRevisionKara() {
   const filas = data || [];
   const revisada = filas.find((r) => r.estado === 'revisada' && r.datos);
   if (revisada) {
+    rdEstadoKara('Revisión de Kara lista ✅ Confirma los datos en verde y llena lo que falte en rojo.', 'info');
     const puestos = rdAplicarKara(revisada.datos);
     const faltan = rdValidar();
     rrMsg(`Kara ya revisó tu foto: se prellenaron ${puestos} dato(s) en verde, confírmalos.` +
@@ -337,6 +385,7 @@ async function rdBuscarRevisionKara() {
     return;
   }
   if (filas.some((r) => r.estado === 'pendiente_kara')) {
+    rdEstadoKara('Esperando revisión de Kara ⏳ Tus dos páginas ya están con ella. Toca «Buscar revisión de Kara» en un rato, o llena el registro a mano desde ya.');
     rrMsg('Tu foto ya está con Kara y aún la está revisando. Vuelve a tocar «Buscar revisión de Kara» en un rato, o llena el registro a mano.', 'warn');
     return;
   }
@@ -413,6 +462,10 @@ function rdAplicarOcr(textoCrudo) {
 /* ---------- Guardar foto (cola de Fotos de reportes) y pasar ---------- */
 async function preGuardarYPasar() {
   if (!$('pre-ingenio').value) { preMsg('Elige el ingenio.', 'error'); return; }
+  if ($('pre-ingenio').value.startsWith('Tala') && !$('pre-tandem').value) {
+    preMsg('Elige el tándem de Tala: A tiene 6 molinos y B tiene 5 molinos.', 'error'); return;
+  }
+  sincronizarTandemPre();
   if (!$('pre-tecnico').value.trim()) { preMsg('Escribe tu nombre de técnico.', 'error'); return; }
   if (!preBlobP1) { preMsg('Primero toma la foto de la Página 1 del reporte.', 'error'); return; }
   if (!preBlobP2) { preMsg('Falta la foto de la Página 2 (checklist). Tómala para que Kara revise el formato completo.', 'error'); return; }
@@ -427,9 +480,8 @@ async function preGuardarYPasar() {
   await frGuardarLocal(item);
   await frGuardarLocal(itemP2);
   rdFotoItem = item;
-  const prev = $('rd-foto-preview');
-  prev.src = URL.createObjectURL(item.blob);
-  prev.classList.remove('hidden');
+  rdFotoItemP2 = itemP2;
+  rdMostrarFotos(item, itemP2);
   frPintarLista().catch(() => {});
   frSubirPendientes(true).catch(() => {});
   // Registro para que Kara revise la foto (cola local si no se puede enviar).
@@ -439,6 +491,7 @@ async function preGuardarYPasar() {
     : 'Fotos guardadas en tu teléfono. Kara las revisará en cuanto se puedan enviar (internet y sesión); te avisamos cuando el Registro del día esté prellenado.';
   preMsg(aviso);
   rdPrefillBase();
+  rdEstadoKara('Esperando revisión de Kara ⏳ Ya tiene tus dos páginas. Abajo están todas las secciones del registro; toca «Buscar revisión de Kara» en un rato, o llena a mano desde ya.');
   showView('registro-dia');
   rrMsg(aviso + ' Cuando Kara termine, toca «Buscar revisión de Kara». También puedes llenar a mano desde ya.', enServidor ? 'info' : 'warn');
   rdValidar();
@@ -465,6 +518,14 @@ function rdSnapshot() {
 (function initPreregistro() {
   const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: ingenioKey(i) }));
   fillSelect($('pre-ingenio'), ingItems, 'Elige el ingenio');
+  $('pre-ingenio').addEventListener('change', sincronizarTandemPre);
+  $('pre-tandem').addEventListener('change', () => {
+    const t = $('pre-tandem').value;
+    const ing = INGENIOS.find((i) => i.name === 'Tala' && i.tandem === t);
+    if (ing) $('pre-ingenio').value = ingenioKey(ing);
+    sincronizarTandemPre();
+  });
+  sincronizarTandemPre();
   $('pre-fecha').value = todayMX();
   const id = (typeof identidadGuardada === 'function') ? identidadGuardada() : null;
   if (id && id.nombre) $('pre-tecnico').value = id.nombre;
@@ -496,7 +557,11 @@ function rdSnapshot() {
   });
   $('pre-guardar').addEventListener('click', () =>
     preGuardarYPasar().catch((e) => preMsg('Error: ' + (e.message || e), 'error')));
-  $('pre-sin-foto').addEventListener('click', () => { rdPrefillBase(); showView('registro-dia'); });
+  $('pre-sin-foto').addEventListener('click', () => {
+    rdPrefillBase();
+    rdEstadoKara('Captura manual: no enviaste foto. Llena todas las secciones; lo que falte queda en rojo.');
+    showView('registro-dia');
+  });
   const btnKara = $('rd-buscar-kara');
   if (btnKara) btnKara.addEventListener('click', () =>
     rdBuscarRevisionKara().catch((e) => rrMsg('Error buscando la revisión: ' + (e.message || e) + '. Puedes llenar a mano.', 'error')));

@@ -262,8 +262,8 @@ async function desbloquearBiometrico() {
 
 /* ---------- Ingenio asignado y unidad por técnico ---------- */
 const ASIGNACIONES = {
-  'ramiro.martinez@usuarios.laapsa.local': { ingenios: ['Ameca', 'Tala'], unidad: null },
-  'raymundo.figueroa@usuarios.laapsa.local': { ingenios: ['Tala'], unidad: null },
+  'ramiro.martinez@usuarios.laapsa.local': { ingenios: ['Ameca', 'Tala · Tándem A'], unidad: null }, // puede cambiar a Tándem B en el selector
+  'raymundo.figueroa@usuarios.laapsa.local': { ingenios: ['Tala · Tándem B'], unidad: null }, // Tala B: 5 molinos
   'alberto.dominguez@usuarios.laapsa.local': { ingenios: ['Adolfo López Mateos'], unidad: 'cm' },
   'eric.castillo@usuarios.laapsa.local': { ingenios: ['Tres Valles'], unidad: 'pulgadas' },
   'octavio.arcique@usuarios.laapsa.local': { ingenios: ['San Rafael de Pucte'], unidad: null },
