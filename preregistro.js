@@ -161,7 +161,7 @@ function rdNormalizarCiclosCoronas(valor) {
   if (['2 ciclos', '2'].includes(txt)) return '2 ciclos';
   return '';
 }
-/* Prepara datos de Kara (o snapshot viejo) para el formulario v14:
+/* Prepara datos de Kara (o snapshot viejo) para el formulario v15:
  * - ignora cualquier "consumo del día anterior" viejo, sin romper;
  * - si coronas trae un tiempo tipo "1:20", el modo es por tiempo y
  *   ese valor pasa a trabajo si trabajo viene vacío;

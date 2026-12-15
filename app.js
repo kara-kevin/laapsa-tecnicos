@@ -405,7 +405,7 @@ function buildTempGrid() {
         const valor = previos[`${m}|${pos.db}|${tramo.side}`];
         const noTomada = valor === 'NT';
         div.innerHTML = `<label>${paso}. M${m} · ${pos.label} · ${tramo.side}</label>` +
-          `<input type="number" step="0.1" inputmode="decimal" enterkeyhint="${paso < total ? 'next' : 'done'}" ` +
+          `<input type="number" step="any" inputmode="decimal" enterkeyhint="${paso < total ? 'next' : 'done'}" ` +
           `data-molino="${m}" data-pos="${pos.db}" data-side="${tramo.side}" data-paso="${paso}" ` +
           `aria-label="Molino ${m}, ${pos.label}, lado ${tramo.side}" placeholder="°C" required` +
           `${valor !== undefined && !noTomada ? ` value="${esc(valor)}"` : ''}${noTomada ? ' disabled' : ''}>` +

@@ -50,7 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v14</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v15</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -177,9 +177,9 @@
           <label for="reg-bomba">Bomba en servicio</label>
           <select id="reg-bomba"></select>
           <div class="grid3">
-            <div><label for="reg-presion">Presión</label><input id="reg-presion" type="number" step="0.01" placeholder="psi" required></div>
-            <div><label for="reg-trabajo">Trabajo (min)</label><input id="reg-trabajo" type="number" min="0" required></div>
-            <div><label for="reg-descanso">Descanso (min)</label><input id="reg-descanso" type="number" min="0" required></div>
+            <div><label for="reg-presion">Presión</label><input id="reg-presion" type="number" inputmode="decimal" step="any" placeholder="psi" required></div>
+            <div><label for="reg-trabajo">Trabajo (min)</label><input id="reg-trabajo" type="number" inputmode="decimal" step="any" min="0" required></div>
+            <div><label for="reg-descanso">Descanso (min)</label><input id="reg-descanso" type="number" inputmode="decimal" step="any" min="0" required></div>
           </div>
           <label for="reg-ciclos">Ciclos de trabajo</label>
           <select id="reg-ciclos" required>
@@ -187,7 +187,7 @@
             <option>1/2 ciclo</option><option>1 ciclo</option><option>1 1/2 ciclos</option><option>2 ciclos</option>
           </select>
           <label for="reg-consumo-dia">Consumo del día (kg)</label>
-          <input id="reg-consumo-dia" type="number" step="0.001" required>
+          <input id="reg-consumo-dia" type="number" inputmode="decimal" step="any" required>
 
           <h3>Coronas · Ciclos o tiempos</h3>
           <label for="rd-coronas-modo">¿Cómo trabaja el sistema de coronas?</label>
@@ -205,29 +205,29 @@
             </select>
           </div>
           <div class="grid2">
-            <div><label for="rd-coronas-trabajo">Trabajo coronas (min)</label><input id="rd-coronas-trabajo" type="number" step="0.01" min="0" required></div>
-            <div><label for="rd-coronas-descanso">Descanso / paro coronas (min)</label><input id="rd-coronas-descanso" type="number" step="0.01" min="0" required></div>
+            <div><label for="rd-coronas-trabajo">Trabajo coronas (min)</label><input id="rd-coronas-trabajo" type="number" inputmode="decimal" step="any" min="0" required></div>
+            <div><label for="rd-coronas-descanso">Descanso / paro coronas (min)</label><input id="rd-coronas-descanso" type="number" inputmode="decimal" step="any" min="0" required></div>
           </div>
 
           <h3 id="rd-sec-inventario">Inventario en almacén (tambos)</h3>
           <div class="grid3">
-            <div><label for="rd-inv-46k">Tambos 46K</label><input id="rd-inv-46k" type="number" min="0" step="1" required></div>
-            <div><label for="rd-inv-ntx">Tambos NTX</label><input id="rd-inv-ntx" type="number" min="0" step="1" required></div>
-            <div><label for="rd-inv-25000">Tambos 25000</label><input id="rd-inv-25000" type="number" min="0" step="1" required></div>
+            <div><label for="rd-inv-46k">Tambos 46K</label><input id="rd-inv-46k" type="number" inputmode="decimal" min="0" step="any" required></div>
+            <div><label for="rd-inv-ntx">Tambos NTX</label><input id="rd-inv-ntx" type="number" inputmode="decimal" min="0" step="any" required></div>
+            <div><label for="rd-inv-25000">Tambos 25000</label><input id="rd-inv-25000" type="number" inputmode="decimal" min="0" step="any" required></div>
           </div>
 
           <h3 id="rd-sec-medidas">Medidas de hoy</h3>
           <label for="rd-unidad">Unidad de las medidas</label>
           <select id="rd-unidad" required><option value="cm">Centímetros (cm)</option><option value="pulgadas">Pulgadas</option></select>
           <div class="grid2">
-            <div><label for="rd-med-trasvase">Trasvase chumaceras</label><input id="rd-med-trasvase" type="number" step="0.1" min="0" required></div>
-            <div><label for="rd-med-coronas">Coronas</label><input id="rd-med-coronas" type="number" step="0.1" min="0" required></div>
-            <div><label for="rd-med-farval1">Farval 1</label><input id="rd-med-farval1" type="number" step="0.1" min="0" required></div>
-            <div><label for="rd-med-farval2">Farval 2</label><input id="rd-med-farval2" type="number" step="0.1" min="0" required></div>
+            <div><label for="rd-med-trasvase">Trasvase chumaceras</label><input id="rd-med-trasvase" type="number" inputmode="decimal" step="any" min="0" required></div>
+            <div><label for="rd-med-coronas">Coronas</label><input id="rd-med-coronas" type="number" inputmode="decimal" step="any" min="0" required></div>
+            <div><label for="rd-med-farval1">Farval 1</label><input id="rd-med-farval1" type="number" inputmode="decimal" step="any" min="0" required></div>
+            <div><label for="rd-med-farval2">Farval 2</label><input id="rd-med-farval2" type="number" inputmode="decimal" step="any" min="0" required></div>
           </div>
           <h3 id="rd-sec-consumo">Consumo</h3>
           <label for="rd-consumo-calc">Consumo calculado (kg/día, de Consumo guiado)</label>
-          <input id="rd-consumo-calc" type="number" step="0.1" min="0" required placeholder="Se calcula con tus lecturas guiadas; verifícalo">
+          <input id="rd-consumo-calc" type="number" inputmode="decimal" step="any" min="0" required placeholder="Se calcula con tus lecturas guiadas; verifícalo">
           <p class="muted small">Si aún no mediste en Consumo guiado, escribe el consumo del día en kg. Sin este dato no se puede guardar.</p>
 
           <h3 id="rd-sec-checklist">Checklist página 2 — SI/NO por molino y posición</h3>
