@@ -11,7 +11,7 @@
 
 const USUARIOS_PRE = [
   { nombre: 'Federico Ferial', correo: 'federico.ferial@usuarios.laapsa.local', rol: 'admin' },
-  { nombre: 'Kevin García', correo: 'kevin.garcia@usuarios.laapsa.local', rol: 'admin' },
+  { nombre: 'Kevin Israel García Montané', correo: 'kevin.garcia@usuarios.laapsa.local', rol: 'admin' },
   { nombre: 'Ramiro Martínez', correo: 'ramiro.martinez@usuarios.laapsa.local', rol: 'technician' },
   { nombre: 'Raymundo Figueroa', correo: 'raymundo.figueroa@usuarios.laapsa.local', rol: 'technician' },
   { nombre: 'Alberto Domínguez', correo: 'alberto.dominguez@usuarios.laapsa.local', rol: 'technician' },
@@ -270,7 +270,7 @@ const ASIGNACIONES = {
   'enrique.espinoza@usuarios.laapsa.local': { ingenios: ['El Naranjo', 'El Mante'], unidad: null },
   'daniel.delangel@usuarios.laapsa.local': { ingenios: ['Pánuco'], unidad: null },
   'jaime.vazquez@usuarios.laapsa.local': { ingenios: ['Plan de San Luis'], unidad: null },
-  // Kevin García y Federico Ferial: administradores, sin ingenio fijo.
+  // Kevin Israel García Montané y Federico Ferial: administradores, sin ingenio fijo.
 };
 function aplicarAsignacion() {
   if (testMode) return;
