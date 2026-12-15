@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=14">
+<link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
 <header class="topbar">
@@ -50,7 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v15</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-15 · v16</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -178,8 +178,8 @@
           <select id="reg-bomba"></select>
           <div class="grid3">
             <div><label for="reg-presion">Presión</label><input id="reg-presion" type="number" inputmode="decimal" step="any" placeholder="psi" required></div>
-            <div><label for="reg-trabajo">Trabajo (min)</label><input id="reg-trabajo" type="number" inputmode="decimal" step="any" min="0" required></div>
-            <div><label for="reg-descanso">Descanso (min)</label><input id="reg-descanso" type="number" inputmode="decimal" step="any" min="0" required></div>
+            <div><label for="reg-trabajo">Trabajo (min)</label><input id="reg-trabajo" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej. 2.5 o 2:30" aria-describedby="reg-trabajo-ayuda" required><small id="reg-trabajo-ayuda" class="muted">Ej. 2.5 o 2:30</small></div>
+            <div><label for="reg-descanso">Descanso (min)</label><input id="reg-descanso" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej. 2.5 o 2:30" aria-describedby="reg-descanso-ayuda" required><small id="reg-descanso-ayuda" class="muted">Ej. 2.5 o 2:30</small></div>
           </div>
           <label for="reg-ciclos">Ciclos de trabajo</label>
           <select id="reg-ciclos" required>
@@ -205,8 +205,8 @@
             </select>
           </div>
           <div class="grid2">
-            <div><label for="rd-coronas-trabajo">Trabajo coronas (min)</label><input id="rd-coronas-trabajo" type="number" inputmode="decimal" step="any" min="0" required></div>
-            <div><label for="rd-coronas-descanso">Descanso / paro coronas (min)</label><input id="rd-coronas-descanso" type="number" inputmode="decimal" step="any" min="0" required></div>
+            <div><label for="rd-coronas-trabajo">Trabajo coronas (min)</label><input id="rd-coronas-trabajo" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej. 2.5 o 2:30" aria-describedby="rd-coronas-trabajo-ayuda" required><small id="rd-coronas-trabajo-ayuda" class="muted">Ej. 2.5 o 2:30</small></div>
+            <div><label for="rd-coronas-descanso">Descanso / paro coronas (min)</label><input id="rd-coronas-descanso" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej. 2.5 o 2:30" aria-describedby="rd-coronas-descanso-ayuda" required><small id="rd-coronas-descanso-ayuda" class="muted">Ej. 2.5 o 2:30</small></div>
           </div>
 
           <h3 id="rd-sec-inventario">Inventario en almacén (tambos)</h3>
@@ -444,11 +444,11 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=14"></script>
-<script src="app.js?v=14"></script>
-<script src="usuarios.js?v=14"></script>
-<script src="modulos.js?v=14"></script>
-<script src="preregistro.js?v=14"></script>
+<script src="config.js?v=16"></script>
+<script src="app.js?v=16"></script>
+<script src="usuarios.js?v=16"></script>
+<script src="modulos.js?v=16"></script>
+<script src="preregistro.js?v=16"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la

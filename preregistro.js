@@ -127,24 +127,14 @@ function rdActualizarModoCoronas() {
   }
   return modo;
 }
-/* "1:20" en un reporte es tiempo de bombeo (1 min 20 s), no ciclos. */
+/* Campos de tiempo del Registro del día (chumaceras y coronas):
+ * aceptan minutos decimales ("2.5") y minutos:segundos ("2:30").
+ * "1:20" en un reporte es tiempo de bombeo (1 min 20 s), no ciclos.
+ * El parser vive en app.js (parseTiempoMinutos) porque también se usa
+ * al guardar; aquí solo se delega. */
+const RD_TIEMPO_IDS = ['reg-trabajo', 'reg-descanso', 'rd-coronas-trabajo', 'rd-coronas-descanso'];
 function rdParseTiempoMinutos(valor) {
-  if (typeof valor === 'number' && isFinite(valor)) return valor;
-  const txt = String(valor ?? '').trim();
-  const reloj = /^(\d+):([0-5]?\d)(?::([0-5]?\d))?$/.exec(txt);
-  if (reloj) {
-    const minutos = reloj[3] !== undefined
-      ? Number(reloj[1]) * 60 + Number(reloj[2]) + Number(reloj[3]) / 60
-      : Number(reloj[1]) + Number(reloj[2]) / 60;
-    return Math.round(minutos * 100) / 100;
-  }
-  const conUnidad = /^(\d+(?:[.,]\d+)?)\s*(?:min(?:utos?)?)?\s*(?:(\d+(?:[.,]\d+)?)\s*(?:s|seg(?:undos?)?))?$/i.exec(txt);
-  if (conUnidad && /(min|seg|\bs\b)/i.test(txt)) {
-    const minutos = Number(conUnidad[1].replace(',', '.')) +
-      (conUnidad[2] ? Number(conUnidad[2].replace(',', '.')) / 60 : 0);
-    return Math.round(minutos * 100) / 100;
-  }
-  return null;
+  return (typeof parseTiempoMinutos === 'function') ? parseTiempoMinutos(valor) : null;
 }
 function rdNormalizarModoCoronas(valor) {
   const txt = (typeof rrNorm === 'function') ? rrNorm(valor) : String(valor || '').toLowerCase();
@@ -161,8 +151,10 @@ function rdNormalizarCiclosCoronas(valor) {
   if (['2 ciclos', '2'].includes(txt)) return '2 ciclos';
   return '';
 }
-/* Prepara datos de Kara (o snapshot viejo) para el formulario v15:
+/* Prepara datos de Kara (o snapshot viejo) para el formulario v16:
  * - ignora cualquier "consumo del día anterior" viejo, sin romper;
+ * - los tiempos se muestran consistentes: "1:20" se queda "1:20"
+ *   (al guardar se convierte a 1.3333 min) y un decimal se queda decimal;
  * - si coronas trae un tiempo tipo "1:20", el modo es por tiempo y
  *   ese valor pasa a trabajo si trabajo viene vacío;
  * - si trae ciclos válidos (1/2, 1, 1 1/2, 2), el modo es por ciclos;
@@ -180,11 +172,13 @@ function rdPrepararDatosRegistro(camposOriginal, datos) {
   delete campos['coronas-modo'];
 
   const tiempoEnTiempos = ['rd-coronas-trabajo', 'rd-coronas-descanso']
-    .some((cid) => typeof campos[cid] === 'string' && campos[cid].includes(':'));
-  ['rd-coronas-trabajo', 'rd-coronas-descanso'].forEach((cid) => {
-    const minutos = rdParseTiempoMinutos(campos[cid]);
-    if (minutos !== null && typeof campos[cid] === 'string' && campos[cid].includes(':')) {
-      campos[cid] = minutos;
+    .some((cid) => typeof campos[cid] === 'string' &&
+      (campos[cid].includes(':') || /(min|seg|\bs\b)/i.test(campos[cid])));
+  RD_TIEMPO_IDS.forEach((cid) => {
+    if (campos[cid] !== undefined && campos[cid] !== null && campos[cid] !== '' &&
+        rdParseTiempoMinutos(campos[cid]) !== null &&
+        typeof tiempoParaMostrar === 'function') {
+      campos[cid] = tiempoParaMostrar(campos[cid]);
     }
   });
 
@@ -199,7 +193,8 @@ function rdPrepararDatosRegistro(camposOriginal, datos) {
     modo = 'tiempo';
     if (campos['rd-coronas-trabajo'] === undefined || campos['rd-coronas-trabajo'] === null ||
         campos['rd-coronas-trabajo'] === '') {
-      campos['rd-coronas-trabajo'] = tiempoEnCiclos;
+      campos['rd-coronas-trabajo'] = (typeof tiempoParaMostrar === 'function')
+        ? tiempoParaMostrar(crudoCiclos) : tiempoEnCiclos;
     }
     delete campos['rd-coronas-ciclos'];
   } else if (ciclosValidos && explicito !== 'tiempo') {
@@ -327,6 +322,10 @@ function rdValido(el) {
   if (el.dataset && el.dataset.molino && rdTempNoTomada(el)) return true;
   const v = String(el.value ?? '').trim();
   if (!v) return false;
+  if (RD_TIEMPO_IDS.includes(el.id)) {
+    // Validación propia: decimal "2.5" o minutos:segundos "2:30".
+    return rdParseTiempoMinutos(v) !== null;
+  }
   if (el.type === 'number') {
     const n = Number(v);
     if (isNaN(n) || n < 0) return false;
@@ -340,6 +339,10 @@ function rdValidar() {
   let faltan = 0;
   campos.forEach((el) => {
     const ok = rdValido(el);
+    if (RD_TIEMPO_IDS.includes(el.id) && typeof el.setCustomValidity === 'function') {
+      el.setCustomValidity(ok || !String(el.value ?? '').trim()
+        ? '' : 'Escribe el tiempo en minutos: Ej. 2.5 o 2:30');
+    }
     el.classList.toggle('campo-falta', !ok);
     const wrap = el.closest('.temp-cell');
     if (wrap) wrap.classList.toggle('campo-falta-wrap', !ok);
@@ -780,6 +783,16 @@ function rdSnapshot() {
   form.addEventListener('input', (e) => {
     if (e.target.dataset && e.target.dataset.origen) rdMarcar(e.target, null);
     rdValidar();
+  });
+  // Al salir de un campo de tiempo válido se muestra consistente
+  // ("02:30" -> "2:30", "2,50" -> "2.5"); mientras escribe no se toca.
+  form.addEventListener('focusout', (e) => {
+    if (RD_TIEMPO_IDS.includes(e.target.id) &&
+        rdParseTiempoMinutos(e.target.value) !== null &&
+        typeof tiempoParaMostrar === 'function') {
+      e.target.value = tiempoParaMostrar(e.target.value);
+      rdValidar();
+    }
   });
   form.addEventListener('change', (e) => {
     if (e.target.id === 'rd-coronas-modo') rdActualizarModoCoronas();

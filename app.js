@@ -62,6 +62,61 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&am
 function $(id) { return document.getElementById(id); }
 function showErr(msg) { const el = $('app-error'); el.textContent = msg; el.classList.remove('hidden'); setTimeout(() => el.classList.add('hidden'), 8000); }
 
+/* Tiempos de trabajo/descanso: se aceptan minutos decimales ("2.5")
+ * y formato minutos:segundos ("2:30" = 2.5 min; "1:20" = 1.3333 min).
+ * Al guardar siempre se convierten a minutos decimales. */
+function parseTiempoMinutos(valor) {
+  const redondear = (n) => Math.round(n * 10000) / 10000;
+  if (typeof valor === 'number') {
+    return Number.isFinite(valor) && valor >= 0 ? redondear(valor) : null;
+  }
+  const txt = String(valor ?? '').trim();
+  if (!txt) return null;
+  const reloj = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(txt);
+  if (reloj) {
+    const minutos = reloj[3] !== undefined
+      ? Number(reloj[1]) * 60 + Number(reloj[2]) + Number(reloj[3]) / 60
+      : Number(reloj[1]) + Number(reloj[2]) / 60;
+    return redondear(minutos);
+  }
+  if (/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(txt)) {
+    return redondear(Number(txt.replace(',', '.')));
+  }
+  const conUnidad = /^(?:(\d+(?:[.,]\d+)?)\s*min(?:utos?)?)?\s*(?:(\d+(?:[.,]\d+)?)\s*(?:s|seg(?:undos?)?))?$/i.exec(txt);
+  if (conUnidad && (conUnidad[1] !== undefined || conUnidad[2] !== undefined)) {
+    const minutos = (conUnidad[1] ? Number(conUnidad[1].replace(',', '.')) : 0) +
+      (conUnidad[2] ? Number(conUnidad[2].replace(',', '.')) / 60 : 0);
+    return redondear(minutos);
+  }
+  return null;
+}
+/* Forma consistente de mostrar un tiempo ya capturado/revisado:
+ * "1:20" se queda "1:20", "2,50" pasa a "2.5" y "1 min 20 s" a "1:20". */
+function tiempoParaMostrar(valor) {
+  const minutos = parseTiempoMinutos(valor);
+  if (minutos === null) return valor;
+  const txt = String(valor).trim();
+  const reloj = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/.exec(txt);
+  if (reloj) {
+    return reloj[3] !== undefined
+      ? `${Number(reloj[1])}:${reloj[2]}:${reloj[3]}`
+      : `${Number(reloj[1])}:${reloj[2]}`;
+  }
+  if (/(min|seg|\bs\b)/i.test(txt)) {
+    const totalSegundos = Math.round(minutos * 60);
+    return `${Math.floor(totalSegundos / 60)}:${String(totalSegundos % 60).padStart(2, '0')}`;
+  }
+  return String(minutos);
+}
+function tiempoMinutosTexto(valor) {
+  const minutos = parseTiempoMinutos(valor);
+  if (minutos === null) return '—';
+  const mostrado = tiempoParaMostrar(valor);
+  return String(mostrado).includes(':')
+    ? `${mostrado} min (${minutos} min)`
+    : `${minutos} min`;
+}
+
 /* ---------- IndexedDB outbox (offline queue) ---------- */
 const DB_NAME = 'laapsa-pwa', DB_VER = 2;
 let dbPromise = null;
@@ -445,9 +500,9 @@ $('registrar-form').addEventListener('submit', async (e) => {
   const coronasModo = $('rd-coronas-modo').value;
   const coronasDetalle = coronasModo === 'tiempo'
     ? `coronas por tiempo (sin válvulas dosificadoras; bombeo regulado con válvulas de aguja), ` +
-      `trabajo ${$('rd-coronas-trabajo').value || '—'} min, descanso/paro ${$('rd-coronas-descanso').value || '—'} min`
+      `trabajo ${tiempoMinutosTexto($('rd-coronas-trabajo').value)}, descanso/paro ${tiempoMinutosTexto($('rd-coronas-descanso').value)}`
     : `coronas por ciclos (válvulas dosificadoras), ciclos ${$('rd-coronas-ciclos').value || '—'}, ` +
-      `trabajo ${$('rd-coronas-trabajo').value || '—'} min, descanso/paro ${$('rd-coronas-descanso').value || '—'} min`;
+      `trabajo ${tiempoMinutosTexto($('rd-coronas-trabajo').value)}, descanso/paro ${tiempoMinutosTexto($('rd-coronas-descanso').value)}`;
   const capture = {
     client_uuid: clientUuid,
     capture_date: $('reg-fecha').value || todayMX(),
@@ -458,8 +513,8 @@ $('registrar-form').addEventListener('submit', async (e) => {
     farval_pump: $('reg-bomba').value || null,
     pressure: $('reg-presion').value ? Number($('reg-presion').value) : null,
     work_cycles: $('reg-ciclos').value || null,
-    work_minutes: $('reg-trabajo').value ? Number($('reg-trabajo').value) : null,
-    rest_minutes: $('reg-descanso').value ? Number($('reg-descanso').value) : null,
+    work_minutes: parseTiempoMinutos($('reg-trabajo').value),
+    rest_minutes: parseTiempoMinutos($('reg-descanso').value),
     cooling_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('enfriamiento')),
     dosifier_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('dosificador')),
     juice_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('jugo'),
