@@ -270,11 +270,10 @@ function cgPintarCampos() {
   document.querySelectorAll('.cg-ayer').forEach((el) => el.classList.toggle('hidden', !conAyer));
   const fechaWrap = $('cg-fecha-anterior-wrap');
   if (fechaWrap) fechaWrap.classList.toggle('hidden', !conAyer);
-  if (conAyer && $('cg-fecha-anterior') && !$('cg-fecha-anterior').value) {
-    /* Lunes: la última medida es del sábado. Otro día: ayer. */
-    const esLunes = new Date(todayMX() + 'T12:00:00').getDay() === 1;
-    $('cg-fecha-anterior').value = cgFechaMenosDias(esLunes ? 2 : 1);
-  }
+  /* La fecha anterior NO se prellena (Kevin 20/12): el técnico la toca
+   * y la pone a mano, declarando si la medida es de ayer, antier...
+   * Solo se limita el selector a días antes de hoy. */
+  if ($('cg-fecha-anterior')) $('cg-fecha-anterior').max = cgFechaMenosDias(1);
   cgPintarPrefs();
 }
 function cgValorInput(id) {
@@ -534,18 +533,26 @@ async function cgPrimeraCaptura(ingenio) {
 }
 /* Bloque de alerta de una aplicación. kgDia = consumo calculado. */
 function cgParametroHtml(ingenio, sistemaId, kgDia, semanaNum) {
-  const label = CG_SISTEMAS[sistemaId].label.toLowerCase();
+  const label = CG_SISTEMAS[sistemaId].label;
   const param = typeof compParametroKgDia === 'function'
     ? compParametroKgDia(ingenio, sistemaId, semanaNum) : null;
   if (param === null || param === undefined) {
-    return `<div class="cg-parametro sin-parametro">Parámetro ${esc(label)}: sin parámetro registrado</div>`;
+    return `<div class="cg-parametro sin-parametro">${esc(label)}: ${kgDia.toFixed(1)} kg/día<br>Parámetro: sin parámetro registrado</div>`;
   }
   const dif = Math.round((kgDia - param) * 10) / 10;
+  /* Muy poco consumo (Kevin 20/12): 25% o más abajo del parámetro
+   * (kg/día ≤ 75% del parámetro) también alerta, en ámbar: puede
+   * no estarse lubricando o estar mal las medidas. Entre 75% y
+   * 100% verde; arriba del parámetro rojo. */
+  const poco = param > 0 && kgDia <= param * 0.75;
   const arriba = dif > 0;
+  const clase = arriba ? 'arriba' : (poco ? 'poco' : 'dentro');
   const texto = arriba
     ? `Por arriba del parámetro (+${dif.toFixed(1)} kg/día)`
-    : (dif === 0 ? 'Dentro del parámetro (igual)' : `Dentro del parámetro (−${Math.abs(dif).toFixed(1)} kg/día)`);
-  return `<div class="cg-parametro ${arriba ? 'arriba' : 'dentro'}">Parámetro ${esc(label)}: ${param.toFixed(2)} kg/día<br>${esc(texto)}</div>`;
+    : (poco
+      ? `Muy poco consumo: 25% o más abajo del parámetro. Revisa si se está lubricando / si las medidas están bien.`
+      : (dif === 0 ? 'Dentro del parámetro (igual)' : `Dentro del parámetro (−${Math.abs(dif).toFixed(1)} kg/día)`));
+  return `<div class="cg-parametro ${clase}">${esc(label)}: ${kgDia.toFixed(1)} kg/día<br>Parámetro: ${param.toFixed(2)} kg/día<br>${esc(texto)}</div>`;
 }
 
 async function cgCalcularYGuardar() {
@@ -556,12 +563,15 @@ async function cgCalcularYGuardar() {
   const fechaAnteriorManual = conAyer ? ($('cg-fecha-anterior').value || '') : '';
   const visibles = cgMedidasVisibles();
   if (conAyer && (!fechaAnteriorManual || fechaAnteriorManual >= hoy)) {
-    const conHoy = visibles.filter((m) => cgValorInput('cg-hoy-' + m.id) !== null);
-    if (!conHoy.length) { showErr('Escribe al menos una medida de hoy.'); return; }
-    await cgAvisarFaltanAyer(
-      [{ id: null, label: 'Fecha de la medida anterior (antes de hoy)' },
-       ...conHoy.filter((m) => { const v = cgValorInput('cg-ayer-' + m.id); return v === null || isNaN(v); })
-         .map((m) => ({ id: m.id, label: m.label }))], conAyer);
+    /* Sin fecha manual no se calcula ni se guarda (Kevin 20/12). */
+    showErr(!fechaAnteriorManual
+      ? 'Falta la fecha de la medida anterior: tócala y pon el día de esa medida (ayer, antier...)'
+      : 'La fecha de la medida anterior debe ser antes de hoy: tócala y pon el día de esa medida (ayer, antier...)');
+    const campoFecha = $('cg-fecha-anterior');
+    if (campoFecha) {
+      campoFecha.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => campoFecha.focus(), 250);
+    }
     return;
   }
   const detalle = [];
@@ -667,9 +677,9 @@ async function cgCalcularYGuardar() {
       gastoKg: Math.round(s.kg * 10) / 10, dias: s.dias,
       kgDia: Math.round((s.kg / s.dias) * 10) / 10,
       nota: s.partes.join(' · '), sincronizado: false, createdAt: new Date().toISOString(),
+      tecnico: cgNombreTecnico(),
     };
     hist.unshift(row);
-    cgSincronizar(row, sistema).catch(() => {});
     return { sistemaId, sistema, s, row };
   });
   cgGuardarHistorial(hist);
@@ -681,6 +691,14 @@ async function cgCalcularYGuardar() {
   const calculados = {};
   filas.forEach((f) => { calculados[f.sistemaId] = Math.round((f.s.kg / f.s.dias) * 10) / 10; });
   const canonico = await cgCotejarYGuardar(ingenio, hoy, calculados);
+  /* A tank_logs va la cifra FINAL del cotejo (no solo la calculada):
+   * es la fuente compartida que lee Hoy en cualquier teléfono, sin
+   * exigir guardar el Registro del día aparte (Kevin 20/12/2026). */
+  await Promise.allSettled(filas.map((f) => {
+    const fin = canonico.sistemas[f.sistemaId];
+    return cgSincronizar(f.row, f.sistema, fin ? fin.final : f.row.kgDia);
+  }));
+  if (typeof loadConsumosHoy === 'function') loadConsumosHoy().catch(() => {});
   const puestoEnRD = cgAplicarCanonicoRD(canonico);
   const poner = (id, valor) => { const el = $(id); if (el && valor !== undefined) el.value = valor; };
   detalle.forEach((d) => {
@@ -693,19 +711,40 @@ async function cgCalcularYGuardar() {
     <br><span class="muted small">${canonico.estado === 'cotejado' ? 'Cotejado: coincide con el reporte a mano. '
       : canonico.estado === 'sin-reporte' ? 'Sin reporte a mano todavía para cotejar; al llegar se coteja solo. '
       : 'Discrepancia anotada: quedó la cifra elegida. '}${puestoEnRD
-      ? 'La misma cifra quedó en Registro del día; al guardarlo se refleja en Hoy.'
+      ? 'La misma cifra quedó en Registro del día y ya se refleja en Hoy.'
       : 'Registro del día está en otro ingenio/fecha, no se pisó; la cifra canónica quedó guardada para este ingenio.'}</span></div>`;
 }
 
+function cgNombreTecnico() {
+  try {
+    const id = typeof identidadGuardada === 'function' ? identidadGuardada() : null;
+    if (id && id.nombre) return id.nombre;
+  } catch (e) { /* sin identidad guardada */ }
+  if (typeof currentProfile !== 'undefined' && currentProfile && currentProfile.full_name) return currentProfile.full_name;
+  if (typeof currentUser !== 'undefined' && currentUser) {
+    const meta = currentUser.user_metadata || {};
+    return meta.full_name || currentUser.email || '';
+  }
+  return '';
+}
 /* Sincroniza a tank_logs (tabla existente) si hay sesión e ingenio en BD.
- * delta_cm codifica el gasto: vacuum_start - vacuum_end = gasto/factor. */
-async function cgSincronizar(row, sistema) {
-  if (typeof testMode !== 'undefined' && testMode) return;
-  if (!currentUser || !navigator.onLine || row.gastoKg === null) return;
+ * delta_cm codifica el gasto: vacuum_start - vacuum_end = gasto/factor.
+ * consumption_24h_kg lleva la cifra FINAL del cotejo (kg/día) y notes
+ * el técnico/sistema, para que Hoy lo muestre en cualquier teléfono
+ * sin Registro del día. Si la fila ya existía (re-guardado o cotejo
+ * que cambió la cifra), se actualiza en vez de duplicar. */
+async function cgSincronizar(row, sistema, finalKgDia) {
+  if (typeof testMode !== 'undefined' && testMode) return false;
+  if (!currentUser || !navigator.onLine || row.gastoKg === null) return false;
   const ingenioId = ingenioIdByKey(row.ingenio);
-  if (!ingenioId) return;
+  if (!ingenioId) return false;
+  const kgDiaFinal = (finalKgDia === null || finalKgDia === undefined || isNaN(Number(finalKgDia)))
+    ? row.kgDia : Math.round(Number(finalKgDia) * 10) / 10;
   const factor = cgFactorKgCm(sistema.tipo, row.lubricante);
   const deltaCm = row.gastoKg / factor;
+  const tecnico = row.tecnico || cgNombreTecnico();
+  const notes = `Consumo del día · tecnico: ${tecnico} · sistema: ${row.sistema} · final ${kgDiaFinal} kg/día` +
+    (row.nota ? ` · ${row.nota}` : '');
   const payload = {
     client_uuid: row.id, log_date: row.fecha, ingenio_id: ingenioId, zafra: ZAFRA,
     technician_id: currentUser.id, tank_kind: sistema.tankKind, circuit: sistema.circuit,
@@ -714,7 +753,8 @@ async function cgSincronizar(row, sistema) {
     radius_cm: sistema.tipo === 'farval' ? 23 : 28.8,
     vacuum_start_cm: Math.round(deltaCm * 100) / 100, vacuum_end_cm: 0,
     hours_measured: row.dias ? row.dias * 24 : 24,
-    consumption_24h_kg: row.kgDia,
+    consumption_24h_kg: kgDiaFinal,
+    notes,
   };
   try {
     if (typeof asegurarPerfilPropio === 'function') await asegurarPerfilPropio();
@@ -722,13 +762,52 @@ async function cgSincronizar(row, sistema) {
     if (error && typeof esErrorFkPerfil === 'function' && esErrorFkPerfil(error) && await asegurarPerfilPropio(true)) {
       ({ error } = await sb.from('tank_logs').insert(payload));
     }
-    if (!error || error.code === '23505') {
+    if (error && error.code === '23505') {
+      ({ error } = await sb.from('tank_logs')
+        .update({ consumption_24h_kg: kgDiaFinal, notes })
+        .eq('client_uuid', row.id));
+    }
+    if (!error) {
       const hist = cgHistorial();
       const found = hist.find((r) => r.id === row.id);
-      if (found) { found.sincronizado = true; cgGuardarHistorial(hist); cgPintarHistorial(); }
+      if (found) {
+        found.sincronizado = true;
+        found.finalSincronizado = kgDiaFinal;
+        if (tecnico && !found.tecnico) found.tecnico = tecnico;
+        cgGuardarHistorial(hist); cgPintarHistorial();
+      }
+      return true;
     }
-  } catch (e) { /* queda local */ }
+  } catch (e) { /* queda local, se reintenta */ }
+  return false;
 }
+/* Reintenta subir a tank_logs los consumos pendientes (o cuya cifra
+ * final del cotejo aún no es la sincronizada). Se llama al volver
+ * internet, al arrancar y antes de leer Hoy. */
+let cgSyncPendientesEnCurso = false;
+async function cgSincronizarPendientes() {
+  if (cgSyncPendientesEnCurso) return;
+  if (typeof testMode !== 'undefined' && testMode) return;
+  if (typeof currentUser === 'undefined' || !currentUser || !navigator.onLine) return;
+  cgSyncPendientesEnCurso = true;
+  try {
+    const pendientes = cgHistorial().filter((r) => {
+      if (!r || r.gastoKg === null || r.gastoKg === undefined || !CG_SISTEMAS[r.sistema]) return false;
+      const canon = cgCanonLeer(r.ingenio, r.fecha);
+      const fin = canon && canon.sistemas && canon.sistemas[r.sistema]
+        ? canon.sistemas[r.sistema].final : null;
+      r._finalPendiente = fin;
+      return !r.sincronizado || (fin !== null && r.finalSincronizado !== fin);
+    }).slice(0, 100);
+    for (const row of pendientes) {
+      await cgSincronizar(row, CG_SISTEMAS[row.sistema],
+        row._finalPendiente !== null && row._finalPendiente !== undefined ? row._finalPendiente : row.kgDia);
+    }
+  } finally {
+    cgSyncPendientesEnCurso = false;
+  }
+}
+window.cgSincronizarPendientes = cgSincronizarPendientes;
 function cgPintarHistorial() {
   const el = $('cg-historial'); if (!el) return;
   const hist = (typeof filtrarPorIngenio === 'function'
@@ -827,7 +906,11 @@ async function frPintarLista() {
   cgCargarPrefsPerfil().catch(() => {});
   cgAplicarLubricantes();
   $('cg-ingenio').addEventListener('change', () => { cgAplicarLubricantes(); cgPintarCampos(); });
-  $('cg-con-ayer').addEventListener('change', cgPintarCampos);
+  $('cg-con-ayer').addEventListener('change', () => {
+    /* Al encender la opción, la fecha arranca vacía: se pone a mano. */
+    if ($('cg-con-ayer').checked && $('cg-fecha-anterior')) $('cg-fecha-anterior').value = '';
+    cgPintarCampos();
+  });
   $('cg-cambiar-forma').addEventListener('click', () => cgCambiarFormaDeMedir().catch((e) => showErr('Forma de medir: ' + (e.message || e))));
   $('cg-calcular').addEventListener('click', () => cgCalcularYGuardar().catch((e) => showErr('Consumo del día: ' + (e.message || e))));
   /* Primera vez que toca cada medida: preguntar vacío/nivel y cm/pulgadas. */
@@ -848,5 +931,9 @@ async function frPintarLista() {
   });
   cgPintarCotejoRD();
 
-  window.addEventListener('online', () => frSubirPendientes(true).catch(() => {}));
+  window.addEventListener('online', () => {
+    frSubirPendientes(true).catch(() => {});
+    cgSincronizarPendientes().catch(() => {});
+  });
+  cgSincronizarPendientes().catch(() => {});
 })();

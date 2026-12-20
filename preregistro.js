@@ -177,6 +177,54 @@ function rdPrepararDatosRegistro(camposOriginal, datos) {
     campos['reg-consumo-dia'] = consKg.chumaceras;
   if (consKg.coronas !== null && consKg.coronas !== undefined && consKg.coronas !== '')
     campos['rd-consumo-coronas'] = consKg.coronas;
+  /* Parámetros de lubricación de la hoja 1 arriba a la derecha
+   * (Kevin 20/12/2026): son ciclos y tiempos de trabajo/paro, NO
+   * tambos. Kara puede mandarlos como campos rd-parametro-* o en
+   * un objeto parametros/parámetros; si no vienen como texto, se
+   * arman desde los ciclos/tiempos ya prellenados de esa misma
+   * esquina del formato. Opcionales: en blanco no bloquean. */
+  const params = kara.parametros || kara['parámetros'] ||
+    (datos && (datos.parametros || datos['parámetros'])) ||
+    campos.parametros || campos['parámetros'] || {};
+  const aliasParam = {
+    'rd-parametro-chumaceras': ['rd-parametro-chumaceras','parametro-chumaceras','parámetro-chumaceras','parametro_chumaceras','chumaceras'],
+    'rd-parametro-coronas': ['rd-parametro-coronas','parametro-coronas','parámetro-coronas','parametro_coronas','coronas'],
+  };
+  Object.entries(aliasParam).forEach(([destino, aliases]) => {
+    if (campos[destino] !== null && campos[destino] !== undefined && campos[destino] !== '') return;
+    for (const a of aliases) {
+      const v = campos[a] ?? (params && typeof params === 'object' ? params[a] : undefined) ??
+        (datos ? datos[a] : undefined) ?? kara[a];
+      if (v !== null && v !== undefined && String(v).trim() !== '') { campos[destino] = String(v).trim(); break; }
+    }
+  });
+  const tiempoTxt = (v) => {
+    if (v === null || v === undefined || String(v).trim() === '') return '';
+    const mostrado = (typeof tiempoParaMostrar === 'function') ? tiempoParaMostrar(v) : v;
+    return String(mostrado).includes(':') ? `${mostrado} min` : `${mostrado} min`;
+  };
+  if (!campos['rd-parametro-chumaceras']) {
+    const partes = [
+      campos['reg-ciclos'] ? `${campos['reg-ciclos']}` : '',
+      campos['reg-trabajo'] ? `trabajo ${tiempoTxt(campos['reg-trabajo'])}` : '',
+      campos['reg-descanso'] ? `paro/descanso ${tiempoTxt(campos['reg-descanso'])}` : '',
+    ].filter(Boolean);
+    if (partes.length) campos['rd-parametro-chumaceras'] = partes.join(', ');
+  }
+  if (!campos['rd-parametro-coronas']) {
+    /* Si «ciclos» trae un tiempo tipo 1:20, es bombeo por tiempo,
+     * no ciclos: no duplicarlo en el parámetro. */
+    const ciclosCor = String(campos['rd-coronas-ciclos'] ?? '').trim();
+    const ciclosEsTiempo = ciclosCor.includes(':') || /(min|seg|tiempo|aguja)/i.test(ciclosCor);
+    const trabajoCor = campos['rd-coronas-trabajo'] || (ciclosEsTiempo ? ciclosCor : '');
+    const partes = [
+      ciclosCor && !ciclosEsTiempo ? ciclosCor : '',
+      trabajoCor ? `trabajo/bombeo ${tiempoTxt(trabajoCor)}` : '',
+      campos['rd-coronas-descanso'] ? `paro/descanso ${tiempoTxt(campos['rd-coronas-descanso'])}` : '',
+    ].filter(Boolean);
+    if (partes.length) campos['rd-parametro-coronas'] = partes.join(', ');
+  }
+  delete campos.parametros; delete campos['parámetros'];
   delete campos.medidas_kg; delete campos.consumo_dia_kg; delete campos.kara;
   Object.keys(campos).forEach((cid) => {
     if (/consumo.*anterior|consumo-ant|previous.*consumption|consumption_previous/i.test(cid)) {

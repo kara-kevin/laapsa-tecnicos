@@ -10,6 +10,6 @@
 window.LAAPSA_CONFIG = {
   SUPABASE_URL: "https://kvevtuyigwacndqfuiyo.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_ZzQ6tfn87nKO9vgNKYY4bQ_0zz0QkY8",
-  ZAFRA: "2025-2026",
+  ZAFRA: "2026-2027",
   STORAGE_BUCKET_ANOMALIES: "anomaly-photos"
 };

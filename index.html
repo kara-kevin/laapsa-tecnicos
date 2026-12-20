@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script>
-/* Tema claro/oscuro (v33): se aplica antes de pintar, sin parpadeo.
+/* Tema claro/oscuro (v34): se aplica antes de pintar, sin parpadeo.
    Preferencia guardada por teléfono en localStorage. */
 (function(){
   var guardado=null;
@@ -21,8 +21,9 @@
     var m=document.getElementById('theme-color');
     if(m)m.setAttribute('content',oscuro?'#000000':'#003E7E');
     var b=document.getElementById('tema-btn');
-    if(b){b.textContent=oscuro?'\u2600 Claro':'\u263E Oscuro';
+    if(b){b.textContent=oscuro?'\u2600':'\u263E';
       b.setAttribute('aria-pressed',oscuro?'true':'false');
+      b.setAttribute('title',oscuro?'Modo claro':'Modo oscuro');
       b.setAttribute('aria-label',oscuro?'Cambiar a modo claro':'Cambiar a modo oscuro');}
   }
   aplicar();
@@ -37,26 +38,26 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=33">
+<link rel="stylesheet" href="styles.css?v=34">
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <img class="logo" src="logo-laapsa.jpg" alt="LAAPSA — High-Performance Lubricants Always" onerror="this.style.display='none'">
+    <img class="logo logo-claro" src="logo-laapsa.png" alt="LAAPSA — High-Performance Lubricants Always" onerror="this.style.display='none'"><img class="logo logo-oscuro" src="logo-laapsa-oscuro.png" alt="" aria-hidden="true" onerror="this.style.display='none'">
     <div>
       <h1>SERVICIO TÉCNICO</h1>
       <div class="sub">Acompañamiento de lubricación en zafra</div>
     </div>
     <span class="pill">Zafra 2025–2026</span>
     <span class="pill" id="user-pill" style="display:none"></span>
-    <button id="tema-btn" class="tema-btn" type="button" aria-pressed="false">&#9786; Oscuro</button>
+    <button id="tema-btn" class="tema-btn" type="button" aria-pressed="false" title="Modo oscuro" aria-label="Cambiar a modo oscuro">&#9786;</button>
   </div>
 </header>
 
 <!-- Login view -->
 <div id="login-view">
   <div class="login-card">
-    <div class="login-logo"><img src="logo-laapsa.jpg" alt="LAAPSA — High-Performance Lubricants Always"></div>
+    <div class="login-logo"><img class="logo-claro" src="logo-laapsa.png" alt="LAAPSA — High-Performance Lubricants Always"><img class="logo-oscuro" src="logo-laapsa-oscuro.png" alt="" aria-hidden="true"></div>
     <h2 id="login-titulo" style="color:#003E7E;margin-top:0">Crea tu contraseña</h2>
     <p id="login-ayuda" class="muted">Elige tu nombre. La primera vez creas tu contraseña; después solo la ingresas. La app recuerda quién eres en este teléfono.</p>
     <form id="login-form">
@@ -79,7 +80,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v33</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v34</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -88,19 +89,19 @@
 <div id="app-view" class="hidden">
   <nav class="nav" aria-label="Secciones">
     <div class="nav-inner" id="nav">
-      <button data-view="checador" class="active" type="button">Checador</button>
-      <button id="nav-hoy" data-view="hoy" class="hidden" type="button">Hoy</button>
-      <button data-view="registrar" type="button">Preregistro</button>
-      <button data-view="registro-dia" type="button">Registro del día</button>
-      <button data-view="anomalias" type="button">Anomalías</button>
-      <button data-view="consumo-guiado" type="button">Consumo del día</button>
-      <button data-view="consumos" type="button">Consumos y stock</button>
-      <button data-view="historial" type="button">Historial</button>
-      <button id="nav-reportes-fisicos" data-view="reportes-fisicos" class="hidden" type="button">Reportes físicos</button>
-      <button data-view="reporte" type="button">Reporte semanal</button>
-      <button id="nav-compendio" data-view="compendio" class="hidden" type="button">Compendio</button>
-      <button id="nav-admin" data-view="admin" class="hidden" type="button">Usuarios<span id="nav-admin-badge" class="hidden"></span></button>
-      <button id="logout-btn" type="button" style="margin-left:auto">Salir</button>
+      <button data-view="checador" class="active" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Checador</button>
+      <button id="nav-hoy" data-view="hoy" class="hidden" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Hoy</button>
+      <button data-view="registrar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/></svg>Preregistro</button>
+      <button data-view="registro-dia" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3.5h6M9 12h6M9 16h4"/></svg>Registro del día</button>
+      <button data-view="anomalias" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Anomalías</button>
+      <button data-view="consumo-guiado" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3s6 6.3 6 11a6 6 0 0 1-12 0c0-4.7 6-11 6-11z"/></svg>Consumo del día</button>
+      <button data-view="consumos" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Consumos y stock</button>
+      <button data-view="historial" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Historial</button>
+      <button id="nav-reportes-fisicos" data-view="reportes-fisicos" class="hidden" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg>Reportes físicos</button>
+      <button data-view="reporte" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg>Reporte semanal</button>
+      <button id="nav-compendio" data-view="compendio" class="hidden" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Compendio</button>
+      <button id="nav-admin" data-view="admin" class="hidden" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5 6-5s6 1.7 6 5M16 5.5a3.5 3.5 0 0 1 0 6.5M21 20c0-2.8-1.9-4.4-4.5-4.9"/></svg>Usuarios<span id="nav-admin-badge" class="hidden"></span></button>
+      <button id="logout-btn" type="button" style="margin-left:auto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>Salir</button>
     </div>
   </nav>
   <main>
@@ -117,12 +118,6 @@
 
     <section id="view-hoy" class="view active">
       <div class="card"><h2>Técnicos hoy</h2>
-        <div class="leyenda-estados">
-          <span><span class="estado-circulo verde"></span>Ya checó entrada</span>
-          <span><span class="estado-circulo amarillo"></span>Aún no checa hoy</span>
-          <span><span class="estado-circulo azul"></span>Ya checó salida</span>
-          <span><span class="estado-circulo rojo"></span>Sin entrada en 2 días o más</span>
-        </div>
         <div id="hoy-tecnicos">Cargando…</div>
       </div>
       <div class="card"><h2>Consumos del día por ingenio · <span id="hoy-consumos-fecha"></span></h2>
@@ -199,7 +194,7 @@
         <form id="registrar-form">
           <div class="grid2">
             <div><label for="reg-fecha">Fecha</label><input id="reg-fecha" type="date" required></div>
-            <div><label for="reg-zafra">Zafra</label><input id="reg-zafra" value="2025-2026" required></div>
+            <div><label for="reg-zafra">Zafra</label><input id="reg-zafra" value="2026-2027" required></div>
           </div>
           <label for="reg-ingenio">Ingenio</label>
           <select id="reg-ingenio" required></select>
@@ -252,6 +247,13 @@
           <div class="grid2">
             <div><label for="rd-coronas-trabajo">Trabajo coronas (min)</label><input id="rd-coronas-trabajo" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej. 2.5 o 2:30" aria-describedby="rd-coronas-trabajo-ayuda" required><small id="rd-coronas-trabajo-ayuda" class="muted">Ej. 2.5 o 2:30</small></div>
             <div><label for="rd-coronas-descanso">Descanso / paro coronas (min)</label><input id="rd-coronas-descanso" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej. 2.5 o 2:30" aria-describedby="rd-coronas-descanso-ayuda" required><small id="rd-coronas-descanso-ayuda" class="muted">Ej. 2.5 o 2:30</small></div>
+          </div>
+
+          <h3>Parámetros de lubricación (hoja 1, arriba a la derecha)</h3>
+          <p class="muted small">Como vienen escritos en el reporte diario: ciclos y tiempos de trabajo/paro, no tambos. Kara los prellena desde la foto si vienen; si no, puedes escribirlos a mano. Son opcionales y no bloquean el guardado.</p>
+          <div class="grid2">
+            <div><label for="rd-parametro-chumaceras">Parámetro chumaceras (ciclos y tiempos)</label><input id="rd-parametro-chumaceras" type="text" autocomplete="off" placeholder="Ej. 1/2 ciclo, trabajo 1 min, paro 15 min"></div>
+            <div><label for="rd-parametro-coronas">Parámetro coronas (ciclos y tiempos)</label><input id="rd-parametro-coronas" type="text" autocomplete="off" placeholder="Ej. bombeo 1:30, paro 30 min"></div>
           </div>
 
           <h3 id="rd-sec-inventario">Inventario en almacén (tambos)</h3>
@@ -369,54 +371,12 @@
 
     <section id="view-consumos" class="view">
       <div class="card"><h2>Consumos y stock</h2>
-        <p class="muted">Consumo por vacío (FOR-023 / INS-021): kg = π × r² × Δvacío × densidad. Farval r = 23 cm · Tambo r = 28.8 cm. Extrapolado 24 h = (kg / horas) × 24.</p>
+        <p class="muted">Stock por ingenio según el consumo registrado en Consumo del día y el Registro del día.</p>
         <label for="tk-ingenio">Ingenio</label><select id="tk-ingenio" required></select>
       </div>
       <div class="card"><h2>Stock y días cubiertos · <span id="tk-stock-ingenio"></span></h2>
         <div id="tk-tabla-stock">Cargando…</div>
-        <p class="muted small">Promedio semanal: consumo diario promedio de los últimos 7 días. Días cubiertos: stock en kg ÷ promedio semanal.</p>
-      </div>
-      <div class="card" id="tk-chumaceras">
-        <h2>Chumaceras · Tanque Farval</h2>
-        <label for="tk-lub-ch">Aceite</label>
-        <select id="tk-lub-ch"><option value="Viscopren">Viscopren · 0.889</option><option value="46K">46K · 0.9</option><option value="BR25000">BR25000 · 0.892</option></select>
-        <label for="tk-den-ch">Densidad (editable)</label><input id="tk-den-ch" type="number" step="0.001" value="0.889">
-        <div class="grid2">
-          <div><label for="tk-vac-ayer-ch">Vacío ayer (cm)</label><input id="tk-vac-ayer-ch" type="number" step="0.01" required></div>
-          <div><label for="tk-vac-hoy-ch">Vacío hoy (cm)</label><input id="tk-vac-hoy-ch" type="number" step="0.01" required></div>
-        </div>
-        <div class="grid2">
-          <div><label for="tk-horas-ch">Horas de medición</label><input id="tk-horas-ch" type="number" step="0.1" value="24"></div>
-          <div><label>Consumo calculado</label><div id="tk-result-ch" class="notice info">—</div></div>
-        </div>
-        <h3>Stock</h3>
-        <div id="tk-stock-ch" class="muted">—</div>
-        <div class="grid2">
-          <div><label for="tk-llegaron-ch">¿Llegaron tambos?</label><input id="tk-llegaron-ch" type="number" min="0" value="0"></div>
-          <div><label for="tk-sacaron-ch">¿Se sacaron tambos de almacén para consumo?</label><input id="tk-sacaron-ch" type="number" min="0" value="0"></div>
-        </div>
-        <button id="tk-guardar-ch" class="btn btn-primary" type="button">Guardar datos</button>
-      </div>
-      <div class="card" id="tk-coronas">
-        <h2>Coronas · Tambo</h2>
-        <label for="tk-lub-co">Aceite</label>
-        <select id="tk-lub-co"><option value="Viscopren">Viscopren · 0.889</option><option value="46K">46K · 0.9</option><option value="BR25000">BR25000 · 0.892</option></select>
-        <label for="tk-den-co">Densidad (editable)</label><input id="tk-den-co" type="number" step="0.001" value="0.889">
-        <div class="grid2">
-          <div><label for="tk-vac-ayer-co">Vacío ayer (cm)</label><input id="tk-vac-ayer-co" type="number" step="0.01" required></div>
-          <div><label for="tk-vac-hoy-co">Vacío hoy (cm)</label><input id="tk-vac-hoy-co" type="number" step="0.01" required></div>
-        </div>
-        <div class="grid2">
-          <div><label for="tk-horas-co">Horas de medición</label><input id="tk-horas-co" type="number" step="0.1" value="24"></div>
-          <div><label>Consumo calculado</label><div id="tk-result-co" class="notice info">—</div></div>
-        </div>
-        <h3>Stock</h3>
-        <div id="tk-stock-co" class="muted">—</div>
-        <div class="grid2">
-          <div><label for="tk-llegaron-co">¿Llegaron tambos?</label><input id="tk-llegaron-co" type="number" min="0" value="0"></div>
-          <div><label for="tk-sacaron-co">¿Se sacaron tambos de almacén para consumo?</label><input id="tk-sacaron-co" type="number" min="0" value="0"></div>
-        </div>
-        <button id="tk-guardar-co" class="btn btn-primary" type="button">Guardar datos</button>
+        <p class="muted small">Promedio semanal: consumo diario promedio de los últimos 7 días (si hay menos días reportados, se promedian esos). Días cubiertos: stock en kg ÷ promedio semanal.</p>
       </div>
       <div class="card"><h2>Últimos registros de consumo</h2><div id="tk-historial">—</div></div>
     </section>
@@ -517,7 +477,7 @@
       </div>
       <div class="card"><h2>Resumen rápido</h2>
         <div class="grid2">
-          <div><label for="rep-zafra">Zafra</label><input id="rep-zafra" value="2025-2026"></div>
+          <div><label for="rep-zafra">Zafra</label><input id="rep-zafra" value="2026-2027"></div>
         </div>
         <button id="rep-build" class="btn btn-ghost" type="button">Generar resumen</button>
         <button class="btn btn-ghost" type="button" onclick="window.print()">Imprimir</button>
@@ -527,7 +487,6 @@
 
     <section id="view-checador" class="view">
       <div class="card"><h2>Checador</h2>
-        <p class="muted">Al pulsar se guarda el punto GPS de ese momento (hora, lugar, precisión) y, entre la entrada y la salida, se registra el <strong>recorrido GPS</strong> del técnico. Con la app instalada (APK) el recorrido sigue registrándose aunque se apague la pantalla; en navegador/PWA solo mientras la app esté abierta. Los chequeos <strong>no se pueden editar ni borrar</strong> en la app ni en la base de datos. Cada usuario ve <strong>solo sus propios registros</strong> del checador (entradas, salidas y recorrido), nunca los de otro; los administradores (nivel 3) ven los de todos.</p>
         <label for="chk-tecnico">Técnico que checa</label>
         <select id="chk-tecnico" required></select>
         <div>
@@ -539,7 +498,16 @@
       </div>
       <div class="card" id="chk-card-recorrido"><h2>Recorrido de hoy</h2><div id="chk-recorrido">—</div></div>
       <div class="card" id="chk-card-hoy"><h2>Entradas y salidas de hoy</h2><div id="chk-hoy">—</div></div>
-      <div class="card" id="chk-card-historial"><h2>Historial — toda la zafra</h2><div id="chk-historial">—</div></div>
+      <div class="card" id="chk-card-historial"><h2 id="chk-historial-titulo">Historial — hoy</h2>
+        <div class="grid2 chk-hist-filtros">
+          <div id="chk-hist-tecnico-wrap"><label for="chk-hist-tecnico">Técnico</label><select id="chk-hist-tecnico"></select></div>
+          <div><label for="chk-hist-periodo">Periodo</label><select id="chk-hist-periodo">
+            <option value="dia" selected>Día (hoy)</option>
+            <option value="semana">Semana (domingo a sábado)</option>
+            <option value="zafra">Toda la zafra</option>
+          </select></div>
+        </div>
+        <div id="chk-historial">—</div></div>
     </section>
         <section id="view-compendio" class="view">
       <div class="card"><h2>Compendio — Semáforo semanal</h2>
@@ -585,14 +553,15 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=33"></script>
-<script src="app.js?v=33"></script>
-<script src="usuarios.js?v=33"></script>
-<script src="permisos.js?v=33"></script>
-<script src="modulos.js?v=33"></script>
-<script src="preregistro.js?v=33"></script>
-<script src="reportes.js?v=33"></script>
-<script src="compendio.js?v=33"></script>
+<script src="config.js?v=34"></script>
+<script src="app.js?v=34"></script>
+<script src="usuarios.js?v=34"></script>
+<script src="permisos.js?v=34"></script>
+<script src="modulos.js?v=34"></script>
+<script src="preregistro.js?v=34"></script>
+<script src="zafra-anterior.js?v=34"></script>
+<script src="reportes.js?v=34"></script>
+<script src="compendio.js?v=34"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la

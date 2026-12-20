@@ -259,7 +259,7 @@ async function loadCompendio() {
       return `<div class="card">
         <h3 style="margin-top:0"><span class="estado-circulo ${semaforo}"></span> ${esc(nombre)}</h3>
         <p class="muted small">Semana ${domingo} al ${sabado}${primera ? ` · primera captura en la app: ${primera} (${diasFecha} días a la fecha)` : ' · sin capturas en la app'}${prog ? (semanaNum && semanaNum >= 1 ? ` · semana ${semanaNum} del ingenio · programa de la semana: chumaceras ${prog.chumaceras ? fmt(progSemCh) : 'no lubrica LAAPSA'}, coronas ${fmt(progSemCor)}` : ' · semana de programa sin determinar (sin capturas)') : ' · sin programa en el Excel'}</p>
-        <table class="tabla-consumos"><thead><tr><th></th><th>Programa</th><th>Real</th></tr></thead><tbody>
+        <table class="tabla-consumos tabla-compendio"><thead><tr><th></th><th>Programa</th><th>Real</th></tr></thead><tbody>
         ${fila('Consumo chumaceras semana', progSemCh, realSemCh)}
         ${fila('Consumo chumaceras a la fecha', progFechaCh, realFechaCh)}
         ${fila('Consumo coronas semana', progSemCor, realSemCor)}

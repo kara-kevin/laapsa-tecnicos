@@ -5,25 +5,69 @@
  *
  * Cómo: las plantillas originales viven en formatos/ y aquí se edita
  * SOLO el XML de valores dentro del zip (xlsx/docx), conservando
- * estilos, merges, formato condicional >60/>70, imágenes/membrete y
- * las gráficas nativas del FOR-025 (se cambian los valores cacheados
- * de la serie «Zafra actual» y su hoja embebida; parámetro y zafra
- * anterior quedan como en la plantilla de Kevin).
+ * estilos, merges, formato condicional >60/>70 e imágenes/membrete.
+ * Las gráficas del FOR-025 se generan por ingenio en el mismo
+ * formato oscuro de la captura original (Kevin, 20/12/2026):
+ * zafra actual desde captures/tank_logs, parámetro reescrito con
+ * el programa del Compendio y zafra anterior solo para Tres
+ * Valles; se renderizan a PNG y se colocan como imagen en el
+ * reporte, sin franja azul y con la firma en la misma hoja. El
+ * resumen de parámetros (ciclos/tiempos) sale del reporte diario
+ * de cada ingenio.
  * Sin librerías: lector zip con DecompressionStream y escritor zip
  * sin compresión (válido para Excel/Word/LibreOffice), para que
  * funcione offline tras la primera carga (precache en sw.js).
  */
 'use strict';
 
-/* Parámetro de gráfica conocido por ingenio (tambos/semana). Solo
- * estos dos están confirmados en los formatos de Kevin; en los demás
- * la serie Parámetro se deja en cero y se avisa, no se inventa. */
-const REP_PARAMETRO = {
-  'tres valles': { chumaceras: 2.13, coronas: 0.85 },
-  'adolfo lopez mateos': { chumaceras: 1.3, coronas: 0.66 },
-  'lopez mateos': { chumaceras: 1.3, coronas: 0.66 },
-};
+/* Zafra anterior de la gráfica: valores semanales reales de la
+ * zafra 25-26 desde los reportes finales en Drive, en
+ * zafra-anterior.js (ZAFRA_ANTERIOR_25_26); la actual que se
+ * llena es la 26-27 (Kevin, 20/12/2026). Ingenio sin reporte
+ * final semanal en Drive: serie en blanco, no se inventa. El
+ * parámetro de la gráfica se reescribe con el programa del
+ * Compendio (PROGRAMA_SEMANAL en compendio.js, incrementos
+ * semanales kg ÷ kg/tambo, con asentamiento de las primeras
+ * semanas). Sin programa en el Compendio (Santa Rosalía, San
+ * Nicolás, Pedernales, o aplicación que LAAPSA no lubrica) el
+ * parámetro va en blanco y se avisa. Ojo: ese NO es el «Resumen
+ * de parámetros» del FOR-025: ese trae ciclos y tiempos de
+ * trabajo/paro escritos en la hoja 1 del reporte diario (arriba
+ * a la derecha) y se toma del último Registro del día del
+ * ingenio. Sin captura: «sin parámetro registrado». */
 const REP_KG_TAMBO = { '46K': 180, Viscopren: 190, BR25000: 180 };
+/* Grupo por ingenio para el campo GRUPO del reporte semanal,
+ * confirmado por Kevin el 20/12/2026. La plantilla FOR-025 es de
+ * Tres Valles y trae «GRUPO: Piasa»: sin este mapa, todos los
+ * ingenios salían como Piasa. Pedernales = Grupo Santos viene de
+ * memoria, aún sin confirmar por Kevin en esta ronda.
+ * Claves normalizadas sin acentos; Tala igual en ambos tándems. */
+const REP_GRUPO_POR_INGENIO = {
+  'plan de san luis': 'Grupo Piasa',
+  'tres valles': 'Grupo Piasa',
+  'adolfo lopez mateos': 'Grupo Piasa',
+  'lopez mateos': 'Grupo Piasa',
+  'san rafael de pucte': 'BSM',
+  'santa rosalia la chontalpa': 'BSM',
+  'santa rosalia': 'BSM',
+  'ameca': 'BSM',
+  'el naranjo': 'BSM',
+  'san nicolas': 'ASR',
+  'panuco': 'Grupo Pantaleón',
+  'el mante': 'Grupo Pantaleón',
+  'tala': 'Grupo Siembra',
+  'pedernales': 'Grupo Santos',
+};
+/* Sin grupo conocido devuelve '' (campo en blanco), nunca Piasa
+ * por defecto: un grupo equivocado es peor que uno vacío. */
+function repGrupoDeIngenio(nombre) {
+  const norm = typeof normTexto === 'function'
+    ? normTexto(nombre)
+    : String(nombre ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const base = norm.replace(/\s+(?:tandem\s+)?[ab]$/, '');
+  return REP_GRUPO_POR_INGENIO[norm] || REP_GRUPO_POR_INGENIO[base] || '';
+}
 const REP_MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
   'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -260,6 +304,63 @@ function repObservacionDeNota(notas) {
   const primera = String(notas || '').split('\n')[0].trim();
   return /^Registro del día:/i.test(primera) ? '' : primera;
 }
+/* Parámetro de lubricación (ciclos/tiempos) guardado en notes al
+ * guardar Registro del día: «parámetro chumaceras: ...; parámetro
+ * coronas: ...». «sin parámetro registrado» cuenta como vacío. */
+function repParametroDeNota(notas, sistema) {
+  const m = new RegExp(`par[aá]metro ${sistema}\\s*:\\s*([^;\\n]+)`, 'i').exec(notas || '');
+  if (!m) return null;
+  const v = m[1].trim().replace(/\.$/, '');
+  return (!v || /^sin par[aá]metro registrado$/i.test(v) || v === '—') ? null : v;
+}
+function repTiempoParam(v) {
+  const n = repNum(v);
+  if (n === null) return '';
+  const txt = Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+  return `${txt} min`;
+}
+/* Parámetro desde una captura: primero el texto explícito de notes;
+ * si es captura vieja sin ese texto, chumaceras se arma de sus
+ * ciclos/tiempos guardados y coronas del detalle en notes. */
+function repParametroDeCaptura(cap, sistema) {
+  if (!cap) return null;
+  const explicito = repParametroDeNota(cap.notes, sistema);
+  if (explicito) return explicito;
+  if (sistema === 'chumaceras') {
+    const partes = [
+      cap.work_cycles ? String(cap.work_cycles) : '',
+      cap.work_minutes != null ? `trabajo ${repTiempoParam(cap.work_minutes)}` : '',
+      cap.rest_minutes != null ? `paro/descanso ${repTiempoParam(cap.rest_minutes)}` : '',
+    ].filter(Boolean);
+    return partes.length ? partes.join(', ') : null;
+  }
+  const notas = String(cap.notes || '');
+  const ciclos = /coronas por ciclos[^;]*?ciclos\s+([^,;]+)/i.exec(notas);
+  const tiempos = /coronas por (?:ciclos|tiempo)[^;]*?trabajo\s+([^,;]+),\s*descanso\/paro\s+([^;]+)/i.exec(notas);
+  const partes = [
+    ciclos && !/^—$/.test(ciclos[1].trim()) ? ciclos[1].trim() : '',
+    tiempos ? `trabajo/bombeo ${tiempos[1].trim()}` : '',
+    tiempos ? `paro/descanso ${tiempos[2].trim()}` : '',
+  ].filter(Boolean);
+  return partes.length ? partes.join(', ') : null;
+}
+/* Último parámetro capturado por sistema hasta el sábado de la
+ * semana (la semana manda; si esa semana no trae, el último
+ * Registro del día anterior del ingenio). Sin captura: null. */
+function repParametrosResumen(captures, sabado) {
+  const ordenadas = [...(captures || [])]
+    .filter((c) => !sabado || String(c.capture_date || '') <= sabado)
+    .sort((a, b) => String(a.capture_date || '').localeCompare(String(b.capture_date || '')) ||
+      String(a.created_at || a.guardadoAt || '').localeCompare(String(b.created_at || b.guardadoAt || '')));
+  const salida = { chumaceras: null, coronas: null };
+  ordenadas.forEach((cap) => {
+    ['chumaceras', 'coronas'].forEach((sistema) => {
+      const v = repParametroDeCaptura(cap, sistema);
+      if (v) salida[sistema] = v;
+    });
+  });
+  return salida;
+}
 /* Última captura por día (la de created_at más reciente). */
 function repUltimaPorDia(captures) {
   const porDia = new Map();
@@ -382,6 +483,38 @@ async function repGenerar023(plantilla, datos) {
 }
 
 /* ---------- FOR-024 ---------- */
+/* La plantilla trae fotos de ejemplo con recuadro negro en la
+ * evidencia fotográfica (grupos de dibujo en D/F/H). Como las fotos
+ * reales no se incrustan, esos dibujos se quitan del archivo
+ * generado y las celdas quedan limpias con su borde normal. Se
+ * conserva el cuadro de texto «FOR-024» de A1. */
+function repLimpiarEvidencia024(archivos, dec, enc) {
+  const nombreDibujo = 'xl/drawings/drawing1.xml';
+  if (!archivos.has(nombreDibujo)) return;
+  const dibujo = dec.decode(archivos.get(nombreDibujo));
+  const embedsQuitados = new Set();
+  const limpio = dibujo.replace(/<xdr:twoCellAnchor>[\s\S]*?<\/xdr:twoCellAnchor>/g,
+    (ancla) => {
+      const col = Number((/<xdr:from>\s*<xdr:col>(\d+)<\/xdr:col>/.exec(ancla) || [])[1]);
+      const esEvidencia = [3, 5, 7].includes(col) || /<xdr:(?:pic|grpSp)\b/.test(ancla);
+      if (!esEvidencia) return ancla;
+      [...ancla.matchAll(/r:embed="([^"]+)"/g)].forEach((m) => embedsQuitados.add(m[1]));
+      return '';
+    });
+  archivos.set(nombreDibujo, enc.encode(limpio));
+  const nombreRels = 'xl/drawings/_rels/drawing1.xml.rels';
+  if (!embedsQuitados.size || !archivos.has(nombreRels)) return;
+  let rels = dec.decode(archivos.get(nombreRels));
+  rels = rels.replace(/<Relationship\b[^>]*\/>/g, (rel) => {
+    const id = (/\bId="([^"]+)"/.exec(rel) || [])[1];
+    if (!embedsQuitados.has(id)) return rel;
+    const destino = (/\bTarget="([^"]+)"/.exec(rel) || [])[1] || '';
+    const ruta = destino.replace(/^\.\.\//, 'xl/');
+    if (ruta.startsWith('xl/media/')) archivos.delete(ruta);
+    return '';
+  });
+  archivos.set(nombreRels, enc.encode(rels));
+}
 async function repGenerar024(plantilla, datos) {
   const archivos = await repZipLeer(plantilla);
   const dec = new TextDecoder(); const enc = new TextEncoder();
@@ -414,7 +547,8 @@ async function repGenerar024(plantilla, datos) {
       const origen = filas.get(2 + k);
       if (origen) filas.set(2 + i * 3 + k, {
         attrs: origen.attrs.replace(/\br="\d+"/, ` r="${2 + i * 3 + k}"`),
-        celdas: origen.celdas,
+        // Copia por fila: el color de estatus de A cambia por bloque.
+        celdas: new Map([...origen.celdas].map(([col, celda]) => [col, { ...celda }])),
       });
     }
   }
@@ -431,6 +565,21 @@ async function repGenerar024(plantilla, datos) {
     /* Columnas D/F/H de evidencia fotográfica: las fotos viven en
      * Supabase (bucket privado) y no se incrustan; quedan vacías. */
   });
+  /* Primera columna = estatus del bloque completo (Kevin
+   * 20/12/2026): rojo si sigue abierto (sin fecha de cierre),
+   * verde si ya se cerró (con fecha de cierre) y blanco mientras
+   * el bloque no tenga hallazgo escrito. Estilos de la plantilla:
+   * blanco 7/8, rojo 9/10, verde 21/22 (primera fila / resto). */
+  for (let i = 0; i < bloques; i++) {
+    const a = hallazgos[i];
+    const estilos = !a ? ['7', '8'] : (a.closure_date ? ['21', '22'] : ['9', '10']);
+    for (let k = 0; k < 3; k++) {
+      const fila = filas.get(2 + i * 3 + k);
+      if (!fila) continue;
+      if (!fila.celdas.has('A')) fila.celdas.set('A', { s: null, t: null, inner: '' });
+      fila.celdas.get('A').s = estilos[k === 0 ? 0 : 1];
+    }
+  }
   const filaMax = 1 + bloques * 3;
   let nueva = repReconstruirHoja(xml, filas, valores, filaMax);
   // Merges: un bloque B..H por hallazgo (3 filas), como la plantilla.
@@ -447,8 +596,182 @@ async function repGenerar024(plantilla, datos) {
       `</sheetData><mergeCells count="${merges.length}">${merges.join('')}</mergeCells>`);
   }
   archivos.set('xl/worksheets/sheet1.xml', enc.encode(nueva));
+  repLimpiarEvidencia024(archivos, dec, enc);
   archivos.delete('xl/calcChain.xml');
   return repZipEscribir(archivos);
+}
+
+/* ---------- gráfica FOR-025 por ingenio ---------- */
+/* Series de la gráfica en tambos, 27 puntos (Pruebas + Sem 1..26),
+ * null = en blanco (sin dato), como la tabla de la captura:
+ * - Zafra actual: tambosPorSemana del ingenio (captures/tank_logs
+ *   fusionados en repDatosIngenio); semanas sin dato o futuras
+ *   quedan en blanco y la línea se detiene.
+ * - Parámetro: programa del Compendio (incremento semanal kg de
+ *   PROGRAMA_SEMANAL ÷ kg/tambo del lubricante), con el
+ *   asentamiento de las primeras semanas. Pruebas no trae
+ *   programa en el Compendio: en blanco. Sin programa (Santa
+ *   Rosalía, San Nicolás, Pedernales, aplicación no lubricada):
+ *   todo en blanco, no se inventa.
+ * - Zafra anterior 25-26: reportes finales de Drive
+ *   (zafra-anterior.js); sin reporte final semanal, en blanco. */
+function repProgramaCompendio(ingenioNorm, sistema) {
+  if (typeof PROGRAMA_SEMANAL === 'undefined' ||
+      typeof compProgramaSemana !== 'function') return null;
+  const base = String(ingenioNorm || '').replace(/\s+(?:tandem\s+)?[ab]$/, '');
+  const prog = PROGRAMA_SEMANAL[base];
+  return prog && prog[sistema] ? prog : null;
+}
+function repSeriesGrafica(datos, sistema) {
+  const lub = datos.lubricantes ? datos.lubricantes[sistema] : null;
+  const kgTambo = REP_KG_TAMBO[lub] || 180;
+  const actualCruda = (datos.tambosPorSemana && datos.tambosPorSemana[sistema]) || [];
+  const actual = Array.from({ length: 27 }, (_, i) =>
+    (actualCruda[i] === null || actualCruda[i] === undefined ? null : actualCruda[i]));
+  const prog = lub ? repProgramaCompendio(datos.ingenioNorm, sistema) : null;
+  const parametro = Array.from({ length: 27 }, (_, i) => {
+    if (!prog || i === 0) return null; // Pruebas: sin programa
+    const kg = compProgramaSemana(prog, sistema, i);
+    return kg === null ? null : Math.round((kg / kgTambo) * 100) / 100;
+  });
+  const baseAnterior = String(datos.ingenioNorm || '')
+    .replace(/\s+(?:tandem\s+)?[ab]$/, '');
+  const datosAnterior = typeof ZAFRA_ANTERIOR_25_26 !== 'undefined'
+    ? ZAFRA_ANTERIOR_25_26[baseAnterior] : null;
+  const anteriorCruda = (datosAnterior && datosAnterior[sistema]) || [];
+  const anterior = Array.from({ length: 27 }, (_, i) =>
+    (anteriorCruda[i] === undefined ? null : anteriorCruda[i]));
+  return { sistema, lub, kgTambo, actual, parametro, anterior,
+    sinPrograma: !prog };
+}
+function repFmtTambos(v) {
+  if (v === null || v === undefined) return '';
+  return String(Math.round(v * 100) / 100);
+}
+/* SVG de la gráfica en el formato oscuro de la captura original
+ * (2667×805: la zona oscura de la captura 16:9, sin la franja
+ * azul): título, nota de tambores a la izquierda, líneas zafra
+ * actual (azul) / parámetro (ámbar) / zafra anterior (cian),
+ * categorías Pruebas + Sem 1..26 y tabla de datos integrada. */
+function repGraficaSvg(datos, serie) {
+  const W = 2667, H = 805;
+  const titulo = serie.sistema === 'chumaceras' ? 'Chumaceras' : 'Coronas';
+  const nombreNota = { '46K': '46-k CS', Viscopren: 'Viscopren NTX',
+    BR25000: 'BR 25000' }[serie.lub] || serie.lub || '';
+  const nota = serie.lub
+    ? ['El consumo esta', 'representado en',
+       `tambores de ${serie.kgTambo} kg`, `de ${nombreNota}.`]
+    : ['LAAPSA no lubrica', 'esta aplicación', 'en este ingenio.'];
+  const colX0 = 470, colW = (W - colX0) / 27;
+  const x = (i) => colX0 + colW * (i + 0.5);
+  const plotTop = 105, plotBottom = 425;
+  const valores = [...serie.actual, ...serie.parametro, ...serie.anterior]
+    .filter((v) => v !== null && v !== undefined);
+  const maxVal = valores.length ? Math.max(...valores) : 1;
+  const pasos = [0.5, 1, 2, 2.5, 5, 10, 20, 50];
+  const paso = pasos.find((p) => Math.ceil(maxVal / p) <= 9) || 50;
+  let yMax = Math.ceil(maxVal / paso) * paso;
+  if (yMax <= maxVal) yMax += paso;
+  const y = (v) => plotBottom - (v / yMax) * (plotBottom - plotTop);
+  const escT = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const linea = (vals, color) => {
+    let d = '', enTrazo = false, puntos = '';
+    vals.forEach((v, i) => {
+      if (v === null || v === undefined) { enTrazo = false; return; }
+      d += `${enTrazo ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)} `;
+      enTrazo = true;
+      /* Sin marcadores, como la captura; punto solo si es un dato
+       * aislado (vecinos en blanco) para que no desaparezca. */
+      if ((vals[i - 1] === null || vals[i - 1] === undefined) &&
+          (vals[i + 1] === null || vals[i + 1] === undefined)) {
+        puntos += `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="5" fill="${color}"/>`;
+      }
+    });
+    return (d ? `<path d="${d}" fill="none" stroke="${color}" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>` : '') + puntos;
+  };
+  let grid = '';
+  for (let v = 0; v <= yMax + 1e-9; v += paso) {
+    const yy = y(v);
+    grid += `<line x1="${colX0}" y1="${yy.toFixed(1)}" x2="${W - 15}" y2="${yy.toFixed(1)}" stroke="#8a8a8a" stroke-opacity="0.45" stroke-width="1.5"/>` +
+      `<text x="${colX0 - 18}" y="${(yy + 12).toFixed(1)}" text-anchor="end" font-size="36" fill="#f2f2f2">${repFmtTambos(Math.round(v * 100) / 100)}</text>`;
+  }
+  let cats = '';
+  for (let i = 0; i < 27; i++) {
+    const lineas = i === 0 ? ['Prue', 'bas'] : ['Sem', String(i)];
+    cats += `<text x="${x(i).toFixed(1)}" y="462" text-anchor="middle" font-size="33" fill="#f2f2f2">${lineas[0]}</text>` +
+      `<text x="${x(i).toFixed(1)}" y="500" text-anchor="middle" font-size="33" fill="#f2f2f2">${lineas[1]}</text>`;
+  }
+  const filas = [
+    { nombre: 'Zafra actual 2026-2027', color: '#1f77d4', vals: serie.actual },
+    { nombre: 'Parametro', color: '#ffc000', vals: serie.parametro },
+    { nombre: 'Zafra anterior', color: '#00d5e8', vals: serie.anterior },
+  ];
+  const tablaTop = 520, filaH = (H - tablaTop) / 3;
+  let tabla = `<rect x="8" y="${tablaTop}" width="${W - 16}" height="${H - tablaTop - 4}" fill="none" stroke="#9a9a9a" stroke-width="2"/>`;
+  filas.forEach((fila, r) => {
+    const yTop = tablaTop + r * filaH, yMid = yTop + filaH / 2;
+    if (r > 0) tabla += `<line x1="8" y1="${yTop}" x2="${W - 8}" y2="${yTop}" stroke="#9a9a9a" stroke-width="2"/>`;
+    tabla += `<line x1="45" y1="${yMid}" x2="125" y2="${yMid}" stroke="${fila.color}" stroke-width="6"/>` +
+      `<text x="145" y="${yMid + 10}" font-size="27" fill="#f2f2f2">${escT(fila.nombre)}</text>`;
+    for (let i = 0; i < 27; i++) {
+      const cx = colX0 + colW * i;
+      tabla += `<line x1="${cx.toFixed(1)}" y1="${tablaTop}" x2="${cx.toFixed(1)}" y2="${H - 4}" stroke="#7a7a7a" stroke-width="1.5"/>`;
+      const v = fila.vals[i];
+      if (v !== null && v !== undefined) {
+        tabla += `<text x="${x(i).toFixed(1)}" y="${yMid + 12}" text-anchor="middle" font-size="34" fill="#f2f2f2">${repFmtTambos(v)}</text>`;
+      }
+    }
+  });
+  /* Notas de aplicación manual: son de Tres Valles (molino 6/1);
+   * no se ponen en otro ingenio. */
+  const notasDerecha = (datos.ingenioNorm === 'tres valles' && serie.sistema === 'chumaceras')
+    ? `<text x="${W - 40}" y="150" text-anchor="end" font-size="34" fill="#e8e8e8">Por aplicación manual a la</text>` +
+      `<text x="${W - 40}" y="195" text-anchor="end" font-size="34" fill="#e8e8e8">chumacera bagacera Molino 6</text>` +
+      `<text x="${W - 40}" y="275" text-anchor="end" font-size="34" fill="#e8e8e8">Por aplicación manual en 4ta maza</text>` +
+      `<text x="${W - 40}" y="320" text-anchor="end" font-size="34" fill="#e8e8e8">lado corona del Molino 1</text>`
+    : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Arial, Helvetica, sans-serif">` +
+    `<defs><linearGradient id="fondo" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0" stop-color="#3d3d3d"/><stop offset="1" stop-color="#1b1b1b"/>` +
+    `</linearGradient></defs>` +
+    `<rect width="${W}" height="${H}" fill="url(#fondo)"/>` +
+    `<text x="${(colX0 + W) / 2}" y="62" text-anchor="middle" font-size="56" fill="#f2f2f2">${titulo}</text>` +
+    nota.map((l, i) => `<text x="28" y="${140 + i * 56}" font-size="39" fill="#ffffff">${escT(l)}</text>`).join('') +
+    notasDerecha + grid +
+    linea(serie.parametro, '#ffc000') +
+    linea(serie.anterior, '#00d5e8') +
+    linea(serie.actual, '#1f77d4') +
+    `<line x1="${colX0}" y1="${plotBottom}" x2="${W - 15}" y2="${plotBottom}" stroke="#d9d9d9" stroke-width="2"/>` +
+    cats + tabla + `</svg>`;
+}
+/* Renderiza el SVG a PNG (la «captura» que se coloca en el
+ * reporte) en el navegador. En pruebas se puede inyectar el PNG
+ * ya renderizado vía datos.graficasPng[sistema]. */
+async function repGraficaPng(datos, serie) {
+  if (datos.graficasPng && datos.graficasPng[serie.sistema]) {
+    return datos.graficasPng[serie.sistema];
+  }
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    throw new Error('No se pudo renderizar la gráfica FOR-025 (sin canvas).');
+  }
+  const svg = repGraficaSvg(datos, serie);
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('No se pudo renderizar la gráfica FOR-025.'));
+      im.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 2667; canvas.height = 805;
+    canvas.getContext('2d').drawImage(img, 0, 0, 2667, 805);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('No se pudo renderizar la gráfica FOR-025.');
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /* ---------- FOR-025 ---------- */
@@ -497,7 +820,16 @@ async function repGenerar025(plantilla, datos) {
   const diasConReporte = datos.diasConReporte || 0;
   const prom = (t) => (t === null || !diasConReporte ? '—'
     : `${Math.round((t / diasConReporte) * 10) / 10} kg/día`);
+  const grupo = datos.grupo || repGrupoDeIngenio(datos.ingenioNorm || datos.ingenio);
+  /* Resumen de parámetros: ciclos/tiempos del reporte diario del
+   * ingenio (hoja 1 arriba a la derecha). Sin captura va «sin
+   * parámetro registrado», jamás el texto de Tres Valles. */
+  const paramResumen = datos.parametrosResumen || { chumaceras: null, coronas: null };
+  const lineaParam = (sistema, etiqueta) => paramResumen[sistema]
+    ? `${etiqueta}: Tiempo de lubricación: ${paramResumen[sistema]}.`
+    : `${etiqueta}: sin parámetro registrado (aún no arranca o no viene en el reporte diario).`;
   const reemplazos = [
+    [/^GRUPO:/i, `GRUPO:  ${grupo}`],
     [/^INGENIO:/, `INGENIO: ${datos.ingenio}`],
     [/^Zafra:/, `Zafra:      ${datos.zafraCorta}`],
     [/de \d{4}\s*$/, `${datos.ingenio}, ${fechaTxt}`],
@@ -511,6 +843,11 @@ async function repGenerar025(plantilla, datos) {
     [/^- Retiros de almacen/, `- Consumo de la semana: chumaceras ${totCh === null ? 'sin datos' : `${Math.round(totCh * 10) / 10} kg`}, coronas ${totCo === null ? 'sin datos' : `${Math.round(totCo * 10) / 10} kg`} (dato cotejado de la app).`],
     [/^- Actualmente se usa/, `- Actualmente se usa ${nombreLub(lub.chumaceras)} en chumaceras y ${nombreLub(lub.coronas)} en coronas.`],
     [/^Existencia de lubricante en sistemas/, `Existencia de lubricante en sistemas al ${datos.semana.sabado}:`],
+    [/^Chumaceras: Tiempo de lubricación:/, lineaParam('chumaceras', 'Chumaceras')],
+    [/^Coronas: Tiempo de lubricación:/, lineaParam('coronas', 'Coronas')],
+    [/^Se consideran los parámetros/, (paramResumen.chumaceras || paramResumen.coronas)
+      ? 'Parámetros de lubricación tomados del reporte diario del ingenio (hoja 1, arriba a la derecha).'
+      : 'Sin parámetro registrado en el reporte diario del ingenio; no se consideran parámetros de otro ingenio.'],
     [/^Consumo en pruebas/, ''],
     [/^Consumo pruebas/, ''],
     [/^- Archivo de temperaturas/, '- Archivo de temperaturas con comentarios diarios se anexa en tabla de excel (FOR-023 de la semana).'],
@@ -549,53 +886,88 @@ async function repGenerar025(plantilla, datos) {
       }).join('');
       return cabecera + parrafos + graficas;
     });
+  /* Gráficas sin franja azul (Kevin, 20/12/2026): se genera la
+   * gráfica de cada aplicación con los valores del ingenio en el
+   * formato oscuro de la captura (repGraficaSvg -> PNG) y se
+   * coloca como imagen en el reporte, tal cual la captura pero
+   * sin el encabezado azul. Con eso, encabezado + ambas gráficas
+   * + firma caben en una hoja: salto de página antes de
+   * «GRAFICAS DE CONSUMOS» para que no se partan entre hojas ni
+   * la firma quede sola en otra. */
+  doc = doc.replace(/<w:p>(<w:pPr>)(<w:spacing[^>]*\/>)((?:(?!<\/w:p>)[\s\S])*?GRAFICAS DE CONSUMOS(?:(?!<\/w:p>)[\s\S])*?<\/w:p>)/,
+    '<w:p>$1<w:pageBreakBefore/>$2$3');
+  const seriesGrafica = {
+    chumaceras: repSeriesGrafica(datos, 'chumaceras'),
+    coronas: repSeriesGrafica(datos, 'coronas'),
+  };
+  /* Alto según el aspecto de la gráfica generada (2667×805). */
+  doc = doc.replace(/<w:drawing>[\s\S]*?<\/w:drawing>/g, (dibujo) => {
+    if (!/name="tv-(Chumaceras|Coronas)\.png"/.test(dibujo)) return dibujo;
+    return dibujo.replace(/cy="(\d+)"/g, (todo, cy, offset, completo) => {
+      const cx = Number((/cx="(\d+)"/.exec(completo.slice(0, offset)) || [])[1]) || 6675120;
+      return `cy="${Math.round(cx * 805 / 2667)}"`;
+    });
+  });
   /* Firmas: técnico del ingenio + Kevin, como en la plantilla. */
   if (datos.tecnico) {
     doc = repReemplazarTextoDocx(doc, [[/^Erick A\. Castillo/, datos.tecnico]]);
   }
   archivos.set('word/document.xml', enc.encode(doc));
 
-  /* Gráficas nativas: solo cambian los valores. Serie 0 = zafra
-   * actual (tambos por semana desde la app); serie 1 = parámetro del
-   * ingenio si está confirmado; serie 2 = zafra anterior de la
-   * plantilla (solo válida para Tres Valles: en otro ingenio se pone
-   * en cero para no mandar datos de otro ingenio). */
-  const parametro = REP_PARAMETRO[datos.ingenioNorm];
-  const esTresValles = datos.ingenioNorm === 'tres valles';
+  /* Imagen de cada gráfica: se sustituye el PNG de la plantilla
+   * (captura de Tres Valles) por la gráfica generada del ingenio.
+   * Las gráficas nativas chart1/chart2 y su hoja embebida, que el
+   * documento no muestra, se actualizan con las mismas series
+   * para que no queden valores de otro ingenio en el archivo. */
+  const relsDoc = dec.decode(archivos.get('word/_rels/document.xml.rels'));
+  const destinoDe = (rid) => {
+    const m = new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"`).exec(relsDoc);
+    return m ? 'word/' + m[1].replace(/^\//, '') : null;
+  };
   const graficas = [
-    { chart: 'word/charts/chart1.xml', emb: 'word/embeddings/Microsoft_Excel_Worksheet1.xlsx',
-      actual: datos.tambosPorSemana.chumaceras, param: parametro && parametro.chumaceras },
-    { chart: 'word/charts/chart2.xml', emb: 'word/embeddings/Microsoft_Excel_Worksheet2.xlsx',
-      actual: datos.tambosPorSemana.coronas, param: parametro && parametro.coronas },
+    { sistema: 'chumaceras', nombre: 'tv-Chumaceras.png',
+      chart: 'word/charts/chart1.xml', emb: 'word/embeddings/Microsoft_Excel_Worksheet1.xlsx' },
+    { sistema: 'coronas', nombre: 'tv-Coronas.png',
+      chart: 'word/charts/chart2.xml', emb: 'word/embeddings/Microsoft_Excel_Worksheet2.xlsx' },
   ];
   for (const g of graficas) {
-    if (!archivos.has(g.chart)) continue;
-    let chartXml = dec.decode(archivos.get(g.chart));
-    chartXml = repSerieChart(chartXml, 0, g.actual);
-    if (g.param) {
-      const vals = g.actual.map((_, i) => (i === 0 ? 0 : g.param));
-      // Conserva los dos primeros valores de arranque de la plantilla.
-      const orig = [...chartXml.matchAll(/<c:ser>[\s\S]*?<\/c:ser>/g)][1];
-      const origVals = orig ? [...orig[0].matchAll(/<c:val>[\s\S]*?<\/c:val>/g)]
-        .flatMap((v) => [...v[0].matchAll(/<c:v>([^<]*)<\/c:v>/g)].map((x) => x[1])) : [];
-      if (origVals[0] !== undefined) vals[0] = origVals[0];
-      if (origVals[1] !== undefined) vals[1] = origVals[1];
-      chartXml = repSerieChart(chartXml, 1, vals);
-    } else if (!esTresValles) {
-      chartXml = repSerieChart(chartXml, 1, g.actual.map(() => 0));
+    const serie = seriesGrafica[g.sistema];
+    /* Sin cruzar al dibujo anterior: cada <w:drawing> por separado,
+     * si no el r:embed de Coronas salía el de Chumaceras. */
+    const dibujo = new RegExp(
+      `<w:drawing>(?:(?!<\\/w:drawing>)[\\s\\S])*?name="${g.nombre}"(?:(?!<\\/w:drawing>)[\\s\\S])*?<\\/w:drawing>`).exec(doc);
+    const rid = dibujo && (/r:embed="([^"]+)"/.exec(dibujo[0]) || [])[1];
+    const destino = rid && destinoDe(rid);
+    if (destino && archivos.has(destino)) {
+      archivos.set(destino, await repGraficaPng(datos, serie));
     }
-    if (!esTresValles) chartXml = repSerieChart(chartXml, 2, g.actual.map(() => 0));
-    archivos.set(g.chart, enc.encode(chartXml));
-    /* Hoja embebida de la gráfica: mismos valores en columna B. */
+    const aCache = (vals) => vals.map((v) => (v === null ? 0 : v));
+    if (archivos.has(g.chart)) {
+      let chartXml = dec.decode(archivos.get(g.chart));
+      chartXml = repSerieChart(chartXml, 0, aCache(serie.actual));
+      chartXml = repSerieChart(chartXml, 1, aCache(serie.parametro));
+      chartXml = repSerieChart(chartXml, 2, aCache(serie.anterior));
+      archivos.set(g.chart, enc.encode(chartXml));
+    }
     if (archivos.has(g.emb)) {
       const emb = await repZipLeer(archivos.get(g.emb).buffer);
       const hojaNombre = [...emb.keys()].find((k) => /xl\/worksheets\/sheet1\.xml$/.test(k));
       if (hojaNombre) {
         let hoja = dec.decode(emb.get(hojaNombre));
-        g.actual.forEach((v, i) => {
-          const fila = i + 2;
-          const re = new RegExp(`(<c r="B${fila}"[^>]*>)(?:<v>[^<]*</v>)?`);
-          if (re.test(hoja)) hoja = hoja.replace(re, `$1<v>${v}</v>`);
+        const columnas = { B: serie.actual, C: serie.parametro, D: serie.anterior };
+        Object.entries(columnas).forEach(([col, vals]) => {
+          vals.forEach((v, i) => {
+            const fila = i + 2;
+            const reCelda = new RegExp(`<c r="${col}${fila}"[^>]*>(?:<v>[^<]*<\\/v>)?<\\/c>|<c r="${col}${fila}"[^>]*\\/>`);
+            if (v === null) {
+              hoja = hoja.replace(reCelda, `<c r="${col}${fila}" t="n"/>`);
+            } else if (reCelda.test(hoja)) {
+              hoja = hoja.replace(reCelda, `<c r="${col}${fila}" t="n"><v>${v}</v></c>`);
+            } else {
+              const reFila = new RegExp(`(<row r="${fila}">[\\s\\S]*?)(<\\/row>)`);
+              hoja = hoja.replace(reFila, `$1<c r="${col}${fila}" t="n"><v>${v}</v></c>$2`);
+            }
+          });
         });
         emb.set(hojaNombre, enc.encode(hoja));
         emb.delete('xl/calcChain.xml');
@@ -611,6 +983,27 @@ async function repDatosIngenio(ingenioKeySel, semana) {
   const ing = INGENIOS.find((i) => ingenioKey(i) === ingenioKeySel);
   const ingId = ingenioIdByKey(ingenioKeySel);
   let captures = []; let temperatures = []; let anomalies = [];
+  /* Consumo del día (tank_logs + historial/canónico local): la
+   * gráfica y los totales fusionan captures con tank_logs igual
+   * que Hoy/stock, para que un consumo guardado sin Registro del
+   * día también cuente. consumos: [{fecha, hora, sistema, kgDia}] */
+  const consumos = [];
+  const tankUuids = new Set();
+  const circuitoSistema = { chumaceras: 'chumaceras', coronas: 'coronas',
+    transmisiones: 'transmisiones' };
+  const agregarTankLog = (t) => {
+    const sistema = circuitoSistema[normTexto(t.circuit)];
+    if (!sistema || !t.log_date) return;
+    let kgDia = repNum(t.consumption_24h_kg);
+    if (kgDia === null && repNum(t.consumption_kg) !== null) {
+      const horas = repNum(t.hours_measured) || 24;
+      kgDia = Math.round((Number(t.consumption_kg) / (horas / 24)) * 10) / 10;
+    }
+    if (kgDia === null) return;
+    if (t.client_uuid) tankUuids.add(t.client_uuid);
+    consumos.push({ fecha: String(t.log_date).slice(0, 10),
+      hora: t.created_at || null, sistema, kgDia });
+  };
   const localesCaps = registrosLocales().filter((c) =>
     normTexto(c.ingenio || '') === normTexto(ingenioKeySel));
   if (testMode) {
@@ -618,34 +1011,84 @@ async function repDatosIngenio(ingenioKeySel, semana) {
     temperatures = (await localRows('temperature_readings')).map((i) => i.payload);
     anomalies = (await localRows('anomalies')).map((i) => i.payload)
       .filter((a) => !a.ingenio_id || a.ingenio_id === ingId);
+    (await localRows('tank_logs')).map((i) => i.payload)
+      .filter((t) => !ingId || !t.ingenio_id || t.ingenio_id === ingId)
+      .forEach(agregarTankLog);
   } else {
     const q = (tabla, cols) => sb.from(tabla).select(cols)
-      .eq('ingenio_id', ingId).limit(2000);
-    const [rc, rt, ra] = await Promise.all([
+      .eq('ingenio_id', ingId).limit(5000);
+    const [rc, rt, ra, rk] = await Promise.all([
       q('captures', 'client_uuid,capture_date,technician_name,consumption_day_kg,notes,farval_pump,work_cycles,rest_minutes,created_at,ingenio_id'),
       q('temperature_readings', 'capture_date,molino,position,side,temperature_c,created_at,ingenio_id'),
       q('anomalies', 'id,client_uuid,title,description,status,anomaly_date,responsible,closure_date,closure_notes,created_at,ingenio_id'),
+      q('tank_logs', 'client_uuid,log_date,circuit,consumption_24h_kg,consumption_kg,hours_measured,created_at,ingenio_id'),
     ]);
     captures = rc.data || []; temperatures = rt.data || []; anomalies = ra.data || [];
+    (rk.data || []).forEach(agregarTankLog);
     // Pendientes locales del mismo ingenio que aún no suben.
     const uuids = new Set(captures.map((c) => c.client_uuid));
     captures = captures.concat(localesCaps.filter((c) => !uuids.has(c.client_uuid)));
     const uuidsA = new Set(anomalies.map((a) => a.client_uuid));
     anomalies = anomalies.concat((await localRows('anomalies')).map((i) => i.payload)
       .filter((a) => a.ingenio_id === ingId && !uuidsA.has(a.client_uuid)));
+    (await localRows('tank_logs')).map((i) => i.payload)
+      .filter((t) => t.ingenio_id === ingId && !tankUuids.has(t.client_uuid))
+      .forEach(agregarTankLog);
   }
+  /* Este teléfono: historial y dato canónico de Consumo del día
+   * (offline y guardado recién hecho); el canónico va al final y
+   * su cifra final gana sobre la calculada del historial. */
+  try {
+    const hist = JSON.parse(localStorage.getItem('laapsa_consumo_guiado_v1') || '[]');
+    (Array.isArray(hist) ? hist : []).forEach((r) => {
+      if (!r || normTexto(r.ingenio || '') !== normTexto(ingenioKeySel)) return;
+      if (!r.fecha || !r.sistema || tankUuids.has(r.id)) return;
+      const kgDia = repNum(r.kgDia);
+      if (kgDia !== null) consumos.push({ fecha: r.fecha, hora: r.createdAt || null,
+        sistema: r.sistema, kgDia });
+    });
+  } catch (e) { /* sin historial local */ }
+  try {
+    const canon = JSON.parse(localStorage.getItem('laapsa_consumo_canonico_v1') || '{}');
+    Object.values(canon || {}).forEach((reg) => {
+      if (!reg || normTexto(reg.ingenio || '') !== normTexto(ingenioKeySel) || !reg.sistemas) return;
+      Object.entries(reg.sistemas).forEach(([sistema, sd]) => {
+        const kgDia = repNum(sd && sd.final);
+        if (kgDia !== null && reg.fecha) consumos.push({ fecha: reg.fecha,
+          hora: reg.actualizado || null, sistema, kgDia });
+      });
+    });
+  } catch (e) { /* sin canónico local */ }
   captures = filtrarPorIngenio(captures, (c) => c.ingenio, (c) => c.ingenio_id || ingId);
   const dias = repDiasSemana(semana);
   const porDia = repUltimaPorDia(captures);
   const capsSemana = dias.map((d) => porDia.get(d)).filter(Boolean);
-  const suma = (fn) => {
-    const vals = capsSemana.map(fn).filter((v) => v !== null);
+  /* kg/día fusionado por fecha y sistema: tank_logs/local primero,
+   * captures manda en los sistemas que trae (último valor por día,
+   * sin sumar duplicados). */
+  const kgDiaFusionado = new Map(); // fecha|sistema -> kg/día
+  [...consumos]
+    .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) ||
+      String(a.hora || '').localeCompare(String(b.hora || '')))
+    .forEach((c) => kgDiaFusionado.set(`${c.fecha}|${c.sistema}`, c.kgDia));
+  porDia.forEach((cap, dia) => {
+    const ch = repNum(cap.consumption_day_kg) ?? repConsumoDeNota(cap.notes, 'chumaceras');
+    const co = repConsumoDeNota(cap.notes, 'coronas');
+    if (ch !== null) kgDiaFusionado.set(`${dia}|chumaceras`, ch);
+    if (co !== null) kgDiaFusionado.set(`${dia}|coronas`, co);
+  });
+  const sumaSemana = (sistema) => {
+    const vals = dias.map((d) => kgDiaFusionado.get(`${d}|${sistema}`))
+      .filter((v) => v !== undefined);
     return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
   };
-  const totales = {
-    chumaceras: suma((c) => repNum(c.consumption_day_kg) ?? repConsumoDeNota(c.notes, 'chumaceras')),
-    coronas: suma((c) => repConsumoDeNota(c.notes, 'coronas')),
-  };
+  const totales = { chumaceras: sumaSemana('chumaceras'),
+    coronas: sumaSemana('coronas') };
+  const diasConReporte = new Set([
+    ...capsSemana.map((c) => c.capture_date),
+    ...dias.filter((d) => kgDiaFusionado.has(`${d}|chumaceras`) ||
+      kgDiaFusionado.has(`${d}|coronas`)),
+  ]).size;
   const ultimoInv = [...capsSemana].reverse()
     .map((c) => repInventarioDeNota(c.notes)).find(Boolean) || null;
   const tempsSemana = temperatures.filter((t) => dias.includes(t.capture_date));
@@ -660,37 +1103,44 @@ async function repDatosIngenio(ingenioKeySel, semana) {
   if (abiertas.length) {
     observaciones.push(`Hallazgos abiertos: ${abiertas.length} (detalle en FOR-024).`);
   }
-  /* Tambos por semana para la gráfica: semanas domingo–sábado desde
-   * la primera captura del ingenio; índice 0 = Pruebas (sin dato). */
+  /* Tambos por semana para la gráfica: semanas domingo–sábado
+   * desde el primer dato del ingenio (captura o tank_log) hasta
+   * la semana elegida; índice 0 = Pruebas (0, como la plantilla).
+   * Semana sin dato o posterior a la elegida: null (en blanco en
+   * la tabla, la línea se detiene), nunca un cero inventado. */
   const lubricantes = lubricantesDeIngenio(ingenioKeySel);
   const tambosPorSemana = { chumaceras: [0], coronas: [0] };
   let numeroSemana = null;
-  if (captures.length) {
-    const primera = captures.map((c) => c.capture_date).sort()[0];
-    const inicio = repSemanaDe(primera).domingo;
+  const fechasDato = [...new Set([
+    ...captures.map((c) => c.capture_date),
+    ...[...kgDiaFusionado.keys()].map((k) => k.split('|')[0]),
+  ])].filter((f) => f && f <= semana.sabado).sort();
+  if (fechasDato.length) {
+    const inicio = repSemanaDe(fechasDato[0]).domingo;
     const indiceDe = (fecha) => Math.floor(
       (new Date(repSemanaDe(fecha).domingo + 'T12:00:00') -
        new Date(inicio + 'T12:00:00')) / (7 * 86400000)) + 1;
     numeroSemana = indiceDe(semana.domingo);
     const kgSemana = { chumaceras: {}, coronas: {} };
-    porDia.forEach((cap, dia) => {
+    kgDiaFusionado.forEach((kg, clave) => {
+      const [dia, sistema] = clave.split('|');
+      if (dia > semana.sabado || !kgSemana[sistema]) return;
       const idx = indiceDe(dia);
-      const ch = repNum(cap.consumption_day_kg) ?? repConsumoDeNota(cap.notes, 'chumaceras');
-      const co = repConsumoDeNota(cap.notes, 'coronas');
-      if (ch !== null) kgSemana.chumaceras[idx] = (kgSemana.chumaceras[idx] || 0) + ch;
-      if (co !== null) kgSemana.coronas[idx] = (kgSemana.coronas[idx] || 0) + co;
+      if (idx >= 1) kgSemana[sistema][idx] = (kgSemana[sistema][idx] || 0) + kg;
     });
     for (let i = 1; i <= 26; i++) {
-      const aTambos = (kg, lub) => Math.round(((kg || 0) / (REP_KG_TAMBO[lub] || 180)) * 100) / 100;
+      const aTambos = (kg, lub) => (kg === undefined || i > numeroSemana ? null
+        : Math.round((kg / (REP_KG_TAMBO[lub] || 180)) * 100) / 100);
       tambosPorSemana.chumaceras.push(aTambos(kgSemana.chumaceras[i], lubricantes.chumaceras));
       tambosPorSemana.coronas.push(aTambos(kgSemana.coronas[i], lubricantes.coronas));
     }
   } else {
-    tambosPorSemana.chumaceras.push(...Array(26).fill(0));
-    tambosPorSemana.coronas.push(...Array(26).fill(0));
+    tambosPorSemana.chumaceras.push(...Array(26).fill(null));
+    tambosPorSemana.coronas.push(...Array(26).fill(null));
   }
   return {
     ingenio: ingenioKeySel,
+    grupo: repGrupoDeIngenio(ing ? ing.name : ingenioKeySel),
     ingenioNorm: normTexto(ing ? ing.name : ingenioKeySel),
     molinos: ing ? ing.molinos : 7,
     tecnico: ing ? ing.tecnico : '',
@@ -698,7 +1148,8 @@ async function repDatosIngenio(ingenioKeySel, semana) {
     zafra: ZAFRA, zafraCorta: 'Z' + ZAFRA.replace(/^20(\d\d)-20(\d\d)$/, '$1-$2'),
     captures: capsSemana, temperatures: tempsSemana, anomalies,
     totales, inventario: ultimoInv, lubricantes, tambosPorSemana,
-    diasConReporte: capsSemana.length, tempMaxima, observaciones,
+    parametrosResumen: repParametrosResumen(captures, semana.sabado),
+    diasConReporte, tempMaxima, observaciones,
   };
 }
 
@@ -738,8 +1189,17 @@ async function repDescargar(tipo) {
     a.href = url; a.download = nombres[tipo];
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    const avisoParam = tipo === '025' && !REP_PARAMETRO[datos.ingenioNorm]
-      ? ' Ojo: parámetro y zafra anterior de la gráfica no están confirmados para este ingenio y van en cero.'
+    const sinParamResumen = tipo === '025' && datos.parametrosResumen &&
+      !datos.parametrosResumen.chumaceras && !datos.parametrosResumen.coronas;
+    const avisoParam = tipo === '025'
+      ? ((sinParamResumen
+          ? ' Ojo: sin parámetro registrado en el reporte diario; el resumen de parámetros va así, sin datos de otro ingenio.'
+          : '') +
+        (['chumaceras', 'coronas'].some((sistema) =>
+            datos.lubricantes[sistema] &&
+            !repProgramaCompendio(datos.ingenioNorm, sistema))
+          ? ' Parámetro de la gráfica sin programa en el compendio para este ingenio: va en blanco.'
+          : ''))
       : '';
     estado.textContent = `Descargado ${nombres[tipo]} · semana ${semana.domingo} al ${semana.sabado} · ${datos.diasConReporte} día(s) con reporte.${avisoParam}`;
   } catch (e) {
@@ -769,5 +1229,7 @@ if (typeof document !== 'undefined' && document.getElementById('rep-btn-023')) r
 /* Para pruebas en node (no afecta la app). */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { repGenerar023, repGenerar024, repGenerar025,
-    repSemanaDe, repSabadoAnterior, repZipLeer, repZipEscribir };
+    repSemanaDe, repSabadoAnterior, repZipLeer, repZipEscribir,
+    REP_GRUPO_POR_INGENIO, repGrupoDeIngenio, repParametrosResumen, repParametroDeNota,
+    repSeriesGrafica, repGraficaSvg, repProgramaCompendio };
 }
