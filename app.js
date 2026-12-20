@@ -13,7 +13,16 @@ const SUPABASE_URL = CFG.SUPABASE_URL;
 const SUPABASE_ANON_KEY = CFG.SUPABASE_ANON_KEY;
 const ZAFRA = CFG.ZAFRA || '2025-2026';
 const BUCKET = CFG.STORAGE_BUCKET_ANOMALIES || 'anomaly-photos';
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+/* Sesión persistente (Kevin 20/12/2026): queda iniciada al cerrar y
+ * abrir la APK/PWA; solo el botón Salir la cierra. */
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: false,
+    storage: window.localStorage,
+  },
+});
 
 /* ---------- Reference data (fallback when Supabase is empty/offline) ---------- */
 const INGENIOS = [
@@ -2858,11 +2867,9 @@ if (!('serviceWorker' in navigator)) $('install-hint').classList.remove('hidden'
   if (restoredTest) { await enterTestMode(); return; }
   const { data } = await sb.auth.getSession();
   if (data && data.session) {
-    // Sesión persistente: entra directo, salvo desbloqueo biométrico activo.
-    let bio = null; try { bio = JSON.parse(localStorage.getItem('laapsa_biometrico_v1') || 'null'); } catch (e) {}
-    let bioOk = false; try { bioOk = sessionStorage.getItem('laapsa_bio_ok') === '1'; } catch (e) {}
-    if (bio && !bioOk) { showLogin(); }
-    else { currentUser = data.session.user; await loadProfile(); showApp(); }
+    // Sesión persistente: entra directo sin pedir contraseña ni
+    // biométrico; solo Salir cierra la sesión.
+    currentUser = data.session.user; await loadProfile(); showApp();
   }
   else showLogin();
 })();
