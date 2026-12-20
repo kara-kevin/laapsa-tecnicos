@@ -489,7 +489,10 @@ async function showApp() {
   pill.textContent = testMode ? 'Prueba · Modo prueba' : ((typeof identidadGuardada === 'function' && identidadGuardada()) ? identidadGuardada().nombre : (currentProfile ? currentProfile.full_name : (currentUser.email || '')));
   await loadReferenceData();
   buildSelectors();
-  showView('checador');
+  aplicarVisibilidadChecador();
+  // v47 (Kevin 20/12/2026): nivel 3 abre en Hoy (primera pestaña);
+  // nivel 2 sigue abriendo en Checador, primera visible para él.
+  showView(!testMode && esAdminChecador() ? 'hoy' : 'checador');
   await updateSyncBar();
   subscribeRealtime();
   if (typeof pintarAdmin === 'function') pintarAdmin();
