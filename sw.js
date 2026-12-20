@@ -10,26 +10,26 @@
  * abrir; sin red se usa la copia guardada. Al instalar, skipWaiting
  * + clients.claim y limpieza de cachés viejas.
  */
-const CACHE_NAME = 'laapsa-servicio-tecnico-v52';
+const CACHE_NAME = 'laapsa-servicio-tecnico-v53';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=52',
+  './styles.css?v=53',
   './logo-laapsa.png',
   './logo-laapsa-oscuro.png',
   './membrete-ola.png',
-  './app.js?v=52',
-  './usuarios.js?v=52',
-  './permisos.js?v=52',
-  './modulos.js?v=52',
-  './preregistro.js?v=52',
-  './zafra-anterior.js?v=52',
-  './reportes.js?v=52',
-  './compendio.js?v=52',
+  './app.js?v=53',
+  './usuarios.js?v=53',
+  './permisos.js?v=53',
+  './modulos.js?v=53',
+  './preregistro.js?v=53',
+  './zafra-anterior.js?v=53',
+  './reportes.js?v=53',
+  './compendio.js?v=53',
   './formatos/FOR-023_plantilla.xlsx',
   './formatos/FOR-024_plantilla.xlsx',
   './formatos/FOR-025_plantilla.docx',
-  './config.js?v=52',
+  './config.js?v=53',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -63,8 +63,15 @@ self.addEventListener('fetch', (event) => {
   // Same-origin app shell: network-first (fresh version when online,
   // bypassing the HTTP cache), falling back to the saved copy offline.
   if (event.request.method === 'GET' && url.origin === self.location.origin) {
+    // La navegación/index se pide con rev= para saltar la copia de
+    // minutos de GitHub Pages y tomar la versión recién publicada.
+    const esIndex = event.request.mode === 'navigate' ||
+      url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
+    const pedido = esIndex
+      ? new Request(url.pathname + '?rev=' + Date.now(), { cache: 'no-store' })
+      : event.request;
     event.respondWith(
-      fetch(event.request, { cache: 'no-store' }).then((resp) => {
+      fetch(pedido, { cache: 'no-store' }).then((resp) => {
         if (resp && resp.ok) {
           const copy = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
