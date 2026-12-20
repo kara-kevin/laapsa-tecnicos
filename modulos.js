@@ -43,6 +43,19 @@ function cgConsumoMedidaKg(medida, lubricante, ayer, hoy) {
   const nivelHoy = hoy.modo === 'vacio' ? -cgACm(hoy.valor, hoy.unidad) : cgACm(hoy.valor, hoy.unidad);
   return (nivelAyer - nivelHoy) * cgFactorKgCm(medida.tipo, lubricante);
 }
+/* Cambio de tambor (Kevin 20/12/2026): si se puso tambor nuevo, hoy
+ * puede dar más nivel que la vez anterior. Consumo = lo que se gastó
+ * del tambor anterior (anterior -> lo que quedaba al cambiarlo, vacío
+ * total si no se anotó) + lo gastado del nuevo (lleno -> hoy). */
+function cgConsumoCambioTamborKg(medida, lubricante, anterior, hoy, restante, pref) {
+  const altura = medida.alturaCm;
+  const restanteLectura = (restante === null || restante === undefined || isNaN(restante))
+    ? { valor: pref.modo === 'vacio' ? altura : 0, unidad: 'cm', modo: pref.modo }
+    : { valor: restante, unidad: pref.unidad, modo: pref.modo };
+  const lleno = { valor: pref.modo === 'vacio' ? 0 : altura, unidad: 'cm', modo: pref.modo };
+  return cgConsumoMedidaKg(medida, lubricante, anterior, restanteLectura) +
+    cgConsumoMedidaKg(medida, lubricante, lleno, hoy);
+}
 function cgEsAmeca(ingenio) { return /ameca/i.test(ingenio || ''); }
 /* Lubricante por sistema según el mapa fijo de Kevin (20/12/2026,
  * LUBRICANTE_POR_INGENIO en app.js). null = LAAPSA no lubrica esa
@@ -322,6 +335,15 @@ function cgPintarCampos() {
    * y la pone a mano, declarando si la medida es de ayer, antier...
    * Solo se limita el selector a días antes de hoy. */
   if ($('cg-fecha-anterior')) $('cg-fecha-anterior').max = cgFechaMenosDias(1);
+  if ($('cg-fecha-hoy')) {
+    $('cg-fecha-hoy').max = todayMX();
+    if (!$('cg-fecha-hoy').value) $('cg-fecha-hoy').value = todayMX();
+  }
+  CG_MEDIDAS.filter((m) => m.tipo === 'tambor').forEach((m) => {
+    const chk = $('cg-cambio-' + m.id);
+    const wrap = $('cg-restante-wrap-' + m.id);
+    if (wrap) wrap.classList.toggle('hidden', !(chk && chk.checked));
+  });
   cgPintarPrefs();
 }
 function cgValorInput(id) {
@@ -332,18 +354,18 @@ function cgValorInput(id) {
 }
 
 /* Faltan medidas del día anterior: avisar cuáles y llevar directo a
- * colocarlas con la opción «¿Colocar medidas de ayer?». */
+ * colocarlas con la opción «¿Colocar medidas anteriores?». */
 async function cgAvisarFaltanAyer(faltanAyer, conAyer) {
   const colocar = await cgDialogo({
     titulo: 'Faltan los datos del día anterior',
     cuerpo: `<p>Para calcular el consumo necesito la medida anterior de:</p>
       <ul>${faltanAyer.map((f) => `<li><strong>${esc(f.label)}</strong></li>`).join('')}</ul>
       <p>${conAyer
-        ? 'La opción <strong>«¿Colocar medidas de ayer?»</strong> ya está encendida: solo escribe las medidas que faltan en los campos «Medida de ayer».'
-        : 'No hay medida anterior guardada. Colócala con la opción <strong>«¿Colocar medidas de ayer?»</strong> de arriba (la del lunes, cuando el domingo no se va al ingenio).'}</p>
+        ? 'La opción <strong>«¿Colocar medidas anteriores?»</strong> ya está encendida: solo escribe las medidas que faltan en los campos de medida anterior y su fecha.'
+        : 'No hay medida anterior guardada. Colócala con la opción <strong>«¿Colocar medidas anteriores?»</strong> de arriba (la del lunes, cuando el domingo no se va al ingenio).'}</p>
       <p>Sin esos datos no se calcula nada, no se inventa.</p>`,
     botones: [
-      { texto: 'Colocar medidas de ayer', valor: true },
+      { texto: 'Colocar medidas anteriores', valor: true },
       { texto: 'Cancelar', valor: false, clase: 'btn-ghost' },
     ],
   });
@@ -607,7 +629,8 @@ async function cgCalcularYGuardar() {
   const ingenio = $('cg-ingenio').value;
   if (!ingenio) { showErr('Elige el ingenio.'); return; }
   const conAyer = $('cg-con-ayer').checked;
-  const hoy = todayMX();
+  const hoy = ($('cg-fecha-hoy') && $('cg-fecha-hoy').value) || todayMX();
+  if (hoy > todayMX()) { showErr('La fecha de la medida de hoy no puede ser futura.'); return; }
   const fechaAnteriorManual = conAyer ? ($('cg-fecha-anterior').value || '') : '';
   const visibles = cgMedidasVisibles();
   if (conAyer && (!fechaAnteriorManual || fechaAnteriorManual >= hoy)) {
@@ -659,9 +682,17 @@ async function cgCalcularYGuardar() {
     /* Factor con la densidad del lubricante de ESE sistema según el
      * mapa (ej. coronas de Ameca con BR25000, chumaceras con 46K). */
     const lubricante = cgLubricanteSistema(medida.sistema);
-    const kg = cgConsumoMedidaKg(medida, lubricante, anterior,
-      { valor: valorHoy, unidad: pref.unidad, modo: pref.modo });
-    detalle.push({ medida, valorHoy, pref, anterior, dias, kg, lubricante });
+    const cambioTambor = medida.tipo === 'tambor' && $('cg-cambio-' + medida.id) && $('cg-cambio-' + medida.id).checked;
+    const restante = cambioTambor ? cgValorInput('cg-restante-' + medida.id) : null;
+    if (cambioTambor && restante !== null && isNaN(restante)) {
+      faltantes.push(`${medida.label}: lo que quedaba en el tambor anterior no es un número válido.`); continue;
+    }
+    const kg = cambioTambor
+      ? cgConsumoCambioTamborKg(medida, lubricante, anterior,
+          { valor: valorHoy, unidad: pref.unidad, modo: pref.modo }, restante, pref)
+      : cgConsumoMedidaKg(medida, lubricante, anterior,
+          { valor: valorHoy, unidad: pref.unidad, modo: pref.modo });
+    detalle.push({ medida, valorHoy, pref, anterior, dias, kg, lubricante, cambioTambor, restante });
   }
   if (faltanAyer.length) { await cgAvisarFaltanAyer(faltanAyer, conAyer); return; }
   if (faltantes.length) {
@@ -676,7 +707,7 @@ async function cgCalcularYGuardar() {
     const s = porSistema[d.medida.sistema] || (porSistema[d.medida.sistema] = { kg: 0, dias: d.dias, partes: [] });
     s.kg += d.kg;
     s.dias = Math.max(s.dias, d.dias);
-    s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha}) = ${d.kg.toFixed(1)} kg`);
+    s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha})${d.cambioTambor ? ` · se cambió el tambor${d.restante !== null && d.restante !== undefined ? `, quedaban ${d.restante}` : ', se acabó el anterior'}` : ''} = ${d.kg.toFixed(1)} kg`);
     if (!s.fechaAnterior || d.anterior.fecha < s.fechaAnterior) s.fechaAnterior = d.anterior.fecha;
     if (!s.horaAnteriorGuardada && d.anterior.hora) s.horaAnteriorGuardada = d.anterior.hora;
   });
@@ -706,6 +737,7 @@ async function cgCalcularYGuardar() {
       return;
     }
     s.kg24 = cgKg24(s.kg, s.periodo);
+    s.promedioDia = Math.round((s.kg / s.dias) * 10) / 10;
   }
   /* Ventana con los consumos calculados: «Corregir medidas» regresa al
    * formulario con los valores intactos y todavía no guarda nada;
@@ -719,8 +751,9 @@ async function cgCalcularYGuardar() {
     titulo: 'Consumos calculados',
     cuerpo: `<p><strong>${esc(ingenio)}</strong> · ${esc(hoy)} · ${Object.keys(porSistema).map((k) => `${esc(CG_SISTEMAS[k].label)}: ${esc(cgLubricanteSistema(k) === 'Viscopren' ? 'Viscopren NTX' : cgLubricanteSistema(k))}`).join(' · ')}</p>
       ${Object.entries(porSistema).map(([sistemaId, s]) => `
-        <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${s.kg.toFixed(1)} kg medidos</strong>
-        en ${esc(cgTextoPeriodo(s.periodo))}<br>
+        <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${s.kg.toFixed(1)} kg en total</strong>
+        del ${esc(s.fechaAnterior)} al ${esc(hoy)} (${s.dias} día(s), ${esc(cgTextoPeriodo(s.periodo))})<br>
+        <strong>Promedio por día: ${s.promedioDia.toFixed(1)} kg/día</strong><br>
         <strong>Queda guardado: ${s.kg.toFixed(1)} kg medidos</strong><br>Extrapolado a 24 h (solo referencia): ${s.kg24.toFixed(1)} kg/día<br>
         <span class="muted small">${s.partes.map(esc).join('<br>')}</span></p>
         ${cgParametroHtml(ingenio, sistemaId, s.kg24, semanaIngenio, true)}`).join('')}
@@ -759,7 +792,8 @@ async function cgCalcularYGuardar() {
       horasParo: s.periodo.horasParo,
       horasEfectivas: s.periodo.horasEfectivas,
       horaAnterior: s.periodo.horaAnterior, horaHoy: s.periodo.horaHoy,
-      nota: `${s.kg.toFixed(1)} kg medidos en ${cgTextoPeriodo(s.periodo)}; extrapolado a 24 h solo referencia: ${s.kg24.toFixed(1)} kg/día · ` + s.partes.join(' · '),
+      promedioDia: s.promedioDia, fechaAnterior: s.fechaAnterior,
+      nota: `${s.kg.toFixed(1)} kg en total del ${s.fechaAnterior} al ${hoy} (${s.dias} día(s)); promedio ${s.promedioDia.toFixed(1)} kg/día; ${cgTextoPeriodo(s.periodo)}; extrapolado a 24 h solo referencia: ${s.kg24.toFixed(1)} kg/día · ` + s.partes.join(' · '),
       sincronizado: false, createdAt: new Date().toISOString(),
       tecnico: cgNombreTecnico(),
     };
@@ -792,7 +826,7 @@ async function cgCalcularYGuardar() {
   });
 
   $('cg-resultado').innerHTML = `<div class="notice info"><strong>Consumo guardado · ${esc(ingenio)} · ${esc(hoy)}</strong><br>
-    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg medidos</strong> en ${esc(cgTextoPeriodo(f.s.periodo))} · <strong>guardado: ${f.s.kg.toFixed(1)} kg</strong> · extrapolado a 24 h (solo referencia): ${f.s.kg24.toFixed(1)} kg/día${cgParametroHtml(ingenio, f.sistemaId, f.s.kg24, semanaIngenio, true)}`).join('')}
+    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg en total</strong> del ${esc(f.s.fechaAnterior)} al ${esc(hoy)} (${f.s.dias} día(s)) · <strong>promedio ${f.s.promedioDia.toFixed(1)} kg/día</strong> · <strong>guardado: ${f.s.kg.toFixed(1)} kg</strong> · extrapolado a 24 h (solo referencia): ${f.s.kg24.toFixed(1)} kg/día${cgParametroHtml(ingenio, f.sistemaId, f.s.kg24, semanaIngenio, true)}`).join('')}
     <br><span class="muted small">${canonico.estado === 'cotejado' ? 'Cotejado: coincide con el reporte a mano. '
       : canonico.estado === 'sin-reporte' ? 'Sin reporte a mano todavía para cotejar; al llegar se coteja solo. '
       : 'Discrepancia anotada: quedó la cifra elegida. '}${puestoEnRD
@@ -995,6 +1029,12 @@ async function frPintarLista() {
     /* Al encender la opción, la fecha arranca vacía: se pone a mano. */
     if ($('cg-con-ayer').checked && $('cg-fecha-anterior')) $('cg-fecha-anterior').value = '';
     cgPintarCampos();
+  });
+  CG_MEDIDAS.filter((m) => m.tipo === 'tambor').forEach((m) => {
+    const chk = $('cg-cambio-' + m.id);
+    if (chk) chk.addEventListener('change', () => cgPintarCampos());
+    const rest = $('cg-restante-' + m.id);
+    if (rest) rest.addEventListener('focus', () => cgAsegurarPref(m, rest));
   });
   $('cg-cambiar-forma').addEventListener('click', () => cgCambiarFormaDeMedir().catch((e) => showErr('Forma de medir: ' + (e.message || e))));
   $('cg-calcular').addEventListener('click', () => cgCalcularYGuardar().catch((e) => showErr('Consumo del día: ' + (e.message || e))));

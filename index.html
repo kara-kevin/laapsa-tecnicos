@@ -82,7 +82,7 @@
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <a id="descargar-apk-btn" class="btn btn-yellow" href="LAAPSA-Tecnico.apk" download style="width:100%;text-decoration:none">Descargar APK (Android)</a>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v53</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v54</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -401,12 +401,18 @@
         <p class="muted small">El lubricante de cada aplicación se pone solo según el ingenio. Cámbialo solo si hoy usan otro.</p>
         <label class="cg-switch" for="cg-con-ayer">
           <input id="cg-con-ayer" type="checkbox">
-          <span><strong>¿Colocar medidas de ayer?</strong><br>
-          <span class="muted small">Actívalo el lunes, como el domingo no se va al ingenio: escribes la última medida (la del sábado) junto a la de hoy. Si no lo activas, se calcula contra la última medida guardada.</span></span>
+          <span><strong>¿Colocar medidas anteriores?</strong><br>
+          <span class="muted small">Actívalo si tu última visita fue hace días (ej. el lunes, con la medida del sábado, o si fuiste hace tres días): pones la fecha de esa medida y la de hoy, y la app saca el consumo total y el promedio por día. Si no lo activas, se calcula contra la última medida guardada.</span></span>
         </label>
-        <div id="cg-fecha-anterior-wrap" class="hidden">
-          <label for="cg-fecha-anterior">Fecha de la medida anterior</label>
-          <input id="cg-fecha-anterior" type="date">
+        <div class="grid2">
+          <div id="cg-fecha-anterior-wrap" class="hidden">
+            <label for="cg-fecha-anterior">Fecha de la medida anterior</label>
+            <input id="cg-fecha-anterior" type="date">
+          </div>
+          <div>
+            <label for="cg-fecha-hoy">Fecha de la medida de hoy</label>
+            <input id="cg-fecha-hoy" type="date">
+          </div>
         </div>
         <div class="grid2">
           <div><label for="cg-hora-anterior">Hora de la medida anterior (opcional)</label>
@@ -425,12 +431,30 @@
             <div class="cg-ayer hidden"><label for="cg-ayer-trasvase">Medida de ayer</label><input id="cg-ayer-trasvase" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
             <div><label for="cg-hoy-trasvase">Medida de hoy</label><input id="cg-hoy-trasvase" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
           </div>
+          <label class="cg-switch" for="cg-cambio-trasvase">
+            <input id="cg-cambio-trasvase" type="checkbox">
+            <span><strong>¿Se cambió el tambor de trasvase?</strong><br>
+            <span class="muted small">Si pusieron un tambor nuevo, hoy puede dar más nivel que la vez anterior y eso no es consumo negativo.</span></span>
+          </label>
+          <div id="cg-restante-wrap-trasvase" class="hidden">
+            <label for="cg-restante-trasvase">¿Cuánto quedaba en el tambor anterior al cambiarlo? (opcional)</label>
+            <input id="cg-restante-trasvase" type="number" step="any" min="0" inputmode="decimal" placeholder="Déjalo vacío si se acabó todo">
+          </div>
         </div>
         <div id="cg-fila-coronas" class="cg-fila">
           <div class="cg-fila-titulo"><strong>Tambo de coronas</strong> <span id="cg-pref-coronas" class="badge warn">toca el campo y te pregunto cómo mides</span></div>
           <div class="grid2">
             <div class="cg-ayer hidden"><label for="cg-ayer-coronas">Medida de ayer</label><input id="cg-ayer-coronas" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
             <div><label for="cg-hoy-coronas">Medida de hoy</label><input id="cg-hoy-coronas" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
+          </div>
+          <label class="cg-switch" for="cg-cambio-coronas">
+            <input id="cg-cambio-coronas" type="checkbox">
+            <span><strong>¿Se cambió el tambor de coronas?</strong><br>
+            <span class="muted small">Si pusieron un tambor nuevo, hoy puede dar más nivel que la vez anterior y eso no es consumo negativo.</span></span>
+          </label>
+          <div id="cg-restante-wrap-coronas" class="hidden">
+            <label for="cg-restante-coronas">¿Cuánto quedaba en el tambor anterior al cambiarlo? (opcional)</label>
+            <input id="cg-restante-coronas" type="number" step="any" min="0" inputmode="decimal" placeholder="Déjalo vacío si se acabó todo">
           </div>
         </div>
         <div id="cg-fila-farval1" class="cg-fila">
@@ -452,6 +476,15 @@
           <div class="grid2">
             <div class="cg-ayer hidden"><label for="cg-ayer-transmisiones">Medida de ayer</label><input id="cg-ayer-transmisiones" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
             <div><label for="cg-hoy-transmisiones">Medida de hoy</label><input id="cg-hoy-transmisiones" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
+          </div>
+          <label class="cg-switch" for="cg-cambio-transmisiones">
+            <input id="cg-cambio-transmisiones" type="checkbox">
+            <span><strong>¿Se cambió el tambor de transmisiones abiertas?</strong><br>
+            <span class="muted small">Si pusieron un tambor nuevo, hoy puede dar más nivel que la vez anterior y eso no es consumo negativo.</span></span>
+          </label>
+          <div id="cg-restante-wrap-transmisiones" class="hidden">
+            <label for="cg-restante-transmisiones">¿Cuánto quedaba en el tambor anterior al cambiarlo? (opcional)</label>
+            <input id="cg-restante-transmisiones" type="number" step="any" min="0" inputmode="decimal" placeholder="Déjalo vacío si se acabó todo">
           </div>
         </div>
         <div id="cg-resultado" style="margin-top:12px"></div>
