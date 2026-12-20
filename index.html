@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script>
-/* Tema claro/oscuro (v38): se aplica antes de pintar, sin parpadeo.
+/* Tema claro/oscuro (v39): se aplica antes de pintar, sin parpadeo.
    Preferencia guardada por teléfono en localStorage. */
 (function(){
   var guardado=null;
@@ -38,7 +38,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=38">
+<link rel="stylesheet" href="styles.css?v=39">
 </head>
 <body>
 <header class="topbar">
@@ -81,7 +81,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v38</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v39</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -112,7 +112,6 @@
       <span id="sync-status">Sin internet · Todo guardado en este teléfono</span>
       <span id="sync-pending" class="badge">0 pendientes</span>
       <button id="flush-btn" class="btn btn-yellow" type="button" style="margin:0;padding:8px 12px">SUBIR AHORA</button>
-      <button id="export-btn" class="btn btn-ghost" type="button" style="margin:0;padding:8px 12px">Exportar Excel (CSV)</button>
       <span id="sync-msg" class="small muted"></span>
     </div>
     <div id="app-error" class="notice error hidden"></div>
@@ -554,15 +553,15 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=38"></script>
-<script src="app.js?v=38"></script>
-<script src="usuarios.js?v=38"></script>
-<script src="permisos.js?v=38"></script>
-<script src="modulos.js?v=38"></script>
-<script src="preregistro.js?v=38"></script>
-<script src="zafra-anterior.js?v=38"></script>
-<script src="reportes.js?v=38"></script>
-<script src="compendio.js?v=38"></script>
+<script src="config.js?v=39"></script>
+<script src="app.js?v=39"></script>
+<script src="usuarios.js?v=39"></script>
+<script src="permisos.js?v=39"></script>
+<script src="modulos.js?v=39"></script>
+<script src="preregistro.js?v=39"></script>
+<script src="zafra-anterior.js?v=39"></script>
+<script src="reportes.js?v=39"></script>
+<script src="compendio.js?v=39"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la

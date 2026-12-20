@@ -2834,29 +2834,6 @@ async function loadChecador() {
   }
 }
 
-/* ---------- Export CSV (Excel lo abre como tabla) ---------- */
-function csvEscape(v) { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
-function downloadCSV(name, rows) {
-  if (!rows.length) { showErr('No hay datos para exportar.'); return; }
-  const head = Object.keys(rows[0]);
-  const csv = [head.join(','), ...rows.map((r) => head.map((h) => csvEscape(r[h])).join(','))].join('\n');
-  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  URL.revokeObjectURL(a.href);
-}
-$('export-btn').addEventListener('click', async () => {
-  if (testMode) {
-    // Local only: export the captures saved on this phone.
-    const caps = (await localRows('captures')).map((i) => i.payload);
-    downloadCSV(`laapsa-registros-prueba-${todayMX()}.csv`, caps);
-    return;
-  }
-  try {
-    const { data: caps } = await sb.from('captures').select('*').limit(1000);
-    downloadCSV(`laapsa-registros-${todayMX()}.csv`, filtrarPorIngenio(caps, null, (c) => c.ingenio_id));
-  } catch (e) { showErr('Exportar falló: ' + (e.message || e) + '. Revisa la conexión y que el esquema esté aplicado.'); }
-});
 $('flush-btn').addEventListener('click', subirAhora);
 
 /* ---------- PWA install prompt ---------- */
