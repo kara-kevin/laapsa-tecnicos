@@ -592,6 +592,7 @@ function showView(name) {
   if (name === 'hoy') loadHoy();
   if (name === 'historial') loadHistorial();
   if (name === 'anomalias') loadAnomalias();
+  if (name === 'ayuda' && typeof loadAyuda === 'function') loadAyuda();
   if (name === 'consumos') loadConsumos();
   if (name === 'reporte') loadReporte();
   if (name === 'checador') loadChecador();
@@ -610,6 +611,7 @@ function buildSelectors() {
   const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: i.tandem ? `${ingenioKey(i)} (${i.molinos} molinos)` : ingenioKey(i) }));
   fillSelect($('reg-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('an-ingenio'), ingItems, 'Elige el ingenio');
+  if ($('ayuda-ingenio')) fillSelect($('ayuda-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('an-filtro-ingenio'), [{ value: '', label: 'Todos los ingenios' }, ...ingItems]);
   fillSelect($('tk-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('rep-ingenio'), ingItems);

@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script>
-/* Tema claro/oscuro (v40): se aplica antes de pintar, sin parpadeo.
+/* Tema claro/oscuro (v41): se aplica antes de pintar, sin parpadeo.
    Preferencia guardada por teléfono en localStorage. */
 (function(){
   var guardado=null;
@@ -38,7 +38,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=40">
+<link rel="stylesheet" href="styles.css?v=41">
 </head>
 <body>
 <header class="topbar">
@@ -81,7 +81,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v40</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v41</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -96,6 +96,7 @@
       <button data-view="registrar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/></svg>Preregistro</button>
       <button data-view="registro-dia" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3.5h6M9 12h6M9 16h4"/></svg>Registro del día</button>
       <button data-view="anomalias" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Anomalías</button>
+      <button data-view="ayuda" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.7-.9 1.4"/><path d="M12 16.5h.01"/></svg>Ayuda Kara</button>
       <button data-view="consumos" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Consumos y stock</button>
       <button data-view="historial" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Historial</button>
       <button id="nav-reportes-fisicos" data-view="reportes-fisicos" class="hidden" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg>Reportes físicos</button>
@@ -369,6 +370,30 @@
       </div>
     </section>
 
+
+    <section id="view-ayuda" class="view">
+      <div class="card"><h2>Ayuda Kara — Solución de problemas</h2>
+        <p class="muted">Describe el problema y Kara te ayuda a resolverlo. Si es grave o no está segura, le dice a Kevin.</p>
+        <form id="ayuda-form">
+          <label for="ayuda-ingenio">Ingenio</label><select id="ayuda-ingenio" required></select>
+          <label for="ayuda-mensaje">¿Cuál es el problema?</label>
+          <textarea id="ayuda-mensaje" required placeholder="Ej.: molino 3, chumacera superior lado cople a 68 °C y no baja…"></textarea>
+          <label>Foto (opcional)</label>
+          <div class="card" style="border-style:dashed;text-align:center">
+            <img id="ayuda-foto-preview" class="photo-preview hidden" alt="Vista previa de la foto del problema">
+            <div class="foto-acciones">
+              <div class="foto-picker">
+                <input id="ayuda-foto" class="foto-input" type="file" accept="image/*" capture="environment" aria-label="Tomar foto del problema">
+                <label class="btn btn-yellow foto-btn" for="ayuda-foto">Tomar foto</label>
+              </div>
+            </div>
+          </div>
+          <button id="ayuda-enviar" class="btn btn-primary" type="submit">Preguntar a Kara</button>
+        </form>
+      </div>
+      <div class="card"><h2>Mis preguntas</h2><div id="ayuda-list">—</div></div>
+    </section>
+
     <section id="view-consumos" class="view">
       <div class="card"><h2>Consumos y stock</h2>
         <p class="muted">Stock por ingenio según el consumo registrado en Consumo del día y el Registro del día.</p>
@@ -553,15 +578,16 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=40"></script>
-<script src="app.js?v=40"></script>
-<script src="usuarios.js?v=40"></script>
-<script src="permisos.js?v=40"></script>
-<script src="modulos.js?v=40"></script>
-<script src="preregistro.js?v=40"></script>
-<script src="zafra-anterior.js?v=40"></script>
-<script src="reportes.js?v=40"></script>
-<script src="compendio.js?v=40"></script>
+<script src="config.js?v=41"></script>
+<script src="app.js?v=41"></script>
+<script src="usuarios.js?v=41"></script>
+<script src="permisos.js?v=41"></script>
+<script src="modulos.js?v=41"></script>
+<script src="preregistro.js?v=41"></script>
+<script src="zafra-anterior.js?v=41"></script>
+<script src="reportes.js?v=41"></script>
+<script src="compendio.js?v=41"></script>
+<script src="ayuda.js?v=41"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la

@@ -15,7 +15,7 @@
 
 const NIVELES = { INGENIO: 1, TECNICO: 2, ADMIN: 3 };
 const SELECTORES_INGENIO = ['pre-ingenio', 'reg-ingenio', 'an-ingenio',
-  'an-filtro-ingenio', 'cg-ingenio', 'tk-ingenio', 'hist-ingenio', 'rep-ingenio'];
+  'an-filtro-ingenio', 'ayuda-ingenio', 'cg-ingenio', 'tk-ingenio', 'hist-ingenio', 'rep-ingenio'];
 const GRANTS_CACHE_KEY = 'laapsa_ingenio_grants_v1';
 let grantsIngenioKeys = (() => {
   try { const r = JSON.parse(localStorage.getItem(GRANTS_CACHE_KEY) || '[]'); return Array.isArray(r) ? r : []; }
