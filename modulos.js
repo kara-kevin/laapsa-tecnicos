@@ -258,6 +258,52 @@ function cgFechaMenosDias(dias) {
   d.setDate(d.getDate() - dias);
   return d.toISOString().slice(0, 10);
 }
+/* Periodo real de medición (Kevin 20/12/2026): con la hora de la
+ * medida anterior y la de hoy se sabe si fueron 24 h, menos o más;
+ * si hubo paro de molienda con los sistemas apagados, esas horas se
+ * descuentan. El consumo medido se conserva y además se extrapola a
+ * 24 h de operación: kg24 = kg medidos / horas efectivas × 24. */
+function cgHoraValida(hora) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(hora || ''));
+}
+function cgPeriodoMedicion({ fechaAnterior, horaAnterior, fechaHoy, horaHoy, dias, horasParo }) {
+  const paro = Number(horasParo || 0);
+  if (isNaN(paro) || paro < 0) return { error: 'Las horas de paro no son un número válido.' };
+  const hayHoraAnterior = cgHoraValida(horaAnterior);
+  const hayHoraHoy = cgHoraValida(horaHoy);
+  if (hayHoraAnterior !== hayHoraHoy) {
+    return { error: 'Pon la hora de las dos medidas (la anterior y la de hoy) o deja las dos vacías.' };
+  }
+  let horasTranscurridas;
+  if (hayHoraAnterior && hayHoraHoy) {
+    const inicio = new Date(`${fechaAnterior}T${horaAnterior}:00`);
+    const fin = new Date(`${fechaHoy}T${horaHoy}:00`);
+    horasTranscurridas = (fin - inicio) / 3600000;
+    if (!(horasTranscurridas > 0)) {
+      return { error: 'La hora de hoy debe ser después de la medida anterior. Revisa fecha y horas.' };
+    }
+  } else {
+    horasTranscurridas = dias * 24;
+  }
+  const horasEfectivas = horasTranscurridas - paro;
+  if (!(horasEfectivas > 0)) {
+    return { error: `El paro (${paro} h) no puede ser igual o mayor que el periodo entre medidas (${horasTranscurridas.toFixed(1)} h).` };
+  }
+  return {
+    horasTranscurridas: Math.round(horasTranscurridas * 10) / 10,
+    horasParo: Math.round(paro * 10) / 10,
+    horasEfectivas: Math.round(horasEfectivas * 10) / 10,
+    horaAnterior: hayHoraAnterior ? horaAnterior : null,
+    horaHoy: hayHoraHoy ? horaHoy : null,
+  };
+}
+function cgKg24(kgMedidos, periodo) {
+  return Math.round((kgMedidos / periodo.horasEfectivas) * 24 * 10) / 10;
+}
+function cgTextoPeriodo(periodo) {
+  return `${periodo.horasTranscurridas.toFixed(1)} h entre medidas` +
+    (periodo.horasParo > 0 ? ` − ${periodo.horasParo.toFixed(1)} h de paro = ${periodo.horasEfectivas.toFixed(1)} h efectivas` : '');
+}
 
 /* ---------- Formulario ---------- */
 function cgPintarCampos() {
@@ -629,7 +675,36 @@ async function cgCalcularYGuardar() {
     s.kg += d.kg;
     s.dias = Math.max(s.dias, d.dias);
     s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha}) = ${d.kg.toFixed(1)} kg`);
+    if (!s.fechaAnterior || d.anterior.fecha < s.fechaAnterior) s.fechaAnterior = d.anterior.fecha;
+    if (!s.horaAnteriorGuardada && d.anterior.hora) s.horaAnteriorGuardada = d.anterior.hora;
   });
+  /* Horas de las medidas + paro: periodo real y extrapolado a 24 h
+   * por sistema. Sin horas se asume el periodo en días × 24, como
+   * antes; con paro se descuenta igual. */
+  const horaAnteriorInput = ($('cg-hora-anterior') || {}).value || '';
+  const horaHoyInput = ($('cg-hora-hoy') || {}).value || '';
+  const horasParoInput = ($('cg-horas-paro') || {}).value || '';
+  for (const s of Object.values(porSistema)) {
+    s.periodo = cgPeriodoMedicion({
+      fechaAnterior: s.fechaAnterior,
+      horaAnterior: horaAnteriorInput || s.horaAnteriorGuardada || '',
+      fechaHoy: hoy,
+      horaHoy: horaHoyInput,
+      dias: s.dias,
+      horasParo: horasParoInput === '' ? 0 : parseFloat(String(horasParoInput).replace(',', '.')),
+    });
+    if (s.periodo.error) {
+      showErr(s.periodo.error);
+      const destino = /paro/i.test(s.periodo.error) ? $('cg-horas-paro')
+        : (!horaAnteriorInput ? $('cg-hora-anterior') : $('cg-hora-hoy'));
+      if (destino) {
+        destino.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => destino.focus(), 250);
+      }
+      return;
+    }
+    s.kg24 = cgKg24(s.kg, s.periodo);
+  }
   /* Ventana con los consumos calculados: «Corregir medidas» regresa al
    * formulario con los valores intactos y todavía no guarda nada;
    * «Aceptar y guardar» guarda como siempre. */
@@ -642,10 +717,11 @@ async function cgCalcularYGuardar() {
     titulo: 'Consumos calculados',
     cuerpo: `<p><strong>${esc(ingenio)}</strong> · ${esc(hoy)} · ${Object.keys(porSistema).map((k) => `${esc(CG_SISTEMAS[k].label)}: ${esc(cgLubricanteSistema(k) === 'Viscopren' ? 'Viscopren NTX' : cgLubricanteSistema(k))}`).join(' · ')}</p>
       ${Object.entries(porSistema).map(([sistemaId, s]) => `
-        <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${s.kg.toFixed(1)} kg</strong>
-        en ${s.dias} día(s) (<strong>${(s.kg / s.dias).toFixed(1)} kg/día</strong>)<br>
+        <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${s.kg.toFixed(1)} kg medidos</strong>
+        en ${esc(cgTextoPeriodo(s.periodo))}<br>
+        <strong>Extrapolado a 24 h: ${s.kg24.toFixed(1)} kg/día</strong><br>
         <span class="muted small">${s.partes.map(esc).join('<br>')}</span></p>
-        ${cgParametroHtml(ingenio, sistemaId, s.kg / s.dias, semanaIngenio)}`).join('')}
+        ${cgParametroHtml(ingenio, sistemaId, s.kg24, semanaIngenio)}`).join('')}
       ${negativos.map(([k, s]) => `<p><strong>${esc(CG_SISTEMAS[k].label)}</strong> da <strong>${s.kg.toFixed(1)} kg</strong>: hoy hay más que antes. Pasa si hubo reposición/cambio de tambo o si una medida va al revés (vacío vs nivel).</p>`).join('')}
       ${avisos.map((a) => `<p>${esc(a)}</p>`).join('')}
       <p>Si algo salió mal, toca <strong>«Corregir medidas»</strong> y vuelve a calcular.</p>`,
@@ -666,7 +742,7 @@ async function cgCalcularYGuardar() {
 
   /* Guardar: últimas medidas, historial local y tank_logs por sistema. */
   detalle.forEach((d) => cgGuardarLectura(ingenio, d.medida.id,
-    { fecha: hoy, valor: d.valorHoy, unidad: d.pref.unidad, modo: d.pref.modo }));
+    { fecha: hoy, hora: horaHoyInput || null, valor: d.valorHoy, unidad: d.pref.unidad, modo: d.pref.modo }));
   const hist = cgHistorial();
   const filas = Object.entries(porSistema).map(([sistemaId, s]) => {
     const sistema = CG_SISTEMAS[sistemaId];
@@ -675,8 +751,13 @@ async function cgCalcularYGuardar() {
       lubricante: cgLubricanteSistema(sistemaId), medida: '—', unidad: 'cm', modo: 'balance',
       existenciaKg: null,
       gastoKg: Math.round(s.kg * 10) / 10, dias: s.dias,
-      kgDia: Math.round((s.kg / s.dias) * 10) / 10,
-      nota: s.partes.join(' · '), sincronizado: false, createdAt: new Date().toISOString(),
+      kgDia: s.kg24,
+      horasTranscurridas: s.periodo.horasTranscurridas,
+      horasParo: s.periodo.horasParo,
+      horasEfectivas: s.periodo.horasEfectivas,
+      horaAnterior: s.periodo.horaAnterior, horaHoy: s.periodo.horaHoy,
+      nota: `${s.kg.toFixed(1)} kg medidos en ${cgTextoPeriodo(s.periodo)}; extrapolado a 24 h: ${s.kg24.toFixed(1)} kg/día · ` + s.partes.join(' · '),
+      sincronizado: false, createdAt: new Date().toISOString(),
       tecnico: cgNombreTecnico(),
     };
     hist.unshift(row);
@@ -689,7 +770,7 @@ async function cgCalcularYGuardar() {
    * cifra queda en Consumo del día y en Registro del día (de ahí sale
    * captures y lo que lee Hoy). Si hay discrepancia se pregunta. */
   const calculados = {};
-  filas.forEach((f) => { calculados[f.sistemaId] = Math.round((f.s.kg / f.s.dias) * 10) / 10; });
+  filas.forEach((f) => { calculados[f.sistemaId] = f.s.kg24; });
   const canonico = await cgCotejarYGuardar(ingenio, hoy, calculados);
   /* A tank_logs va la cifra FINAL del cotejo (no solo la calculada):
    * es la fuente compartida que lee Hoy en cualquier teléfono, sin
@@ -707,7 +788,7 @@ async function cgCalcularYGuardar() {
   });
 
   $('cg-resultado').innerHTML = `<div class="notice info"><strong>Consumo guardado · ${esc(ingenio)} · ${esc(hoy)}</strong><br>
-    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg</strong> en ${f.s.dias} día(s) (<strong>${(f.s.kg / f.s.dias).toFixed(1)} kg/día</strong>)${cgParametroHtml(ingenio, f.sistemaId, f.s.kg / f.s.dias, semanaIngenio)}`).join('')}
+    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg medidos</strong> en ${esc(cgTextoPeriodo(f.s.periodo))} · <strong>extrapolado a 24 h: ${f.s.kg24.toFixed(1)} kg/día</strong>${cgParametroHtml(ingenio, f.sistemaId, f.s.kg24, semanaIngenio)}`).join('')}
     <br><span class="muted small">${canonico.estado === 'cotejado' ? 'Cotejado: coincide con el reporte a mano. '
       : canonico.estado === 'sin-reporte' ? 'Sin reporte a mano todavía para cotejar; al llegar se coteja solo. '
       : 'Discrepancia anotada: quedó la cifra elegida. '}${puestoEnRD
@@ -752,7 +833,7 @@ async function cgSincronizar(row, sistema, finalKgDia) {
     density_used: (typeof densities !== 'undefined' && densities[row.lubricante]) || CG_DENSIDADES[row.lubricante] || 0.9,
     radius_cm: sistema.tipo === 'farval' ? 23 : 28.8,
     vacuum_start_cm: Math.round(deltaCm * 100) / 100, vacuum_end_cm: 0,
-    hours_measured: row.dias ? row.dias * 24 : 24,
+    hours_measured: row.horasEfectivas || (row.dias ? row.dias * 24 : 24),
     consumption_24h_kg: kgDiaFinal,
     notes,
   };
@@ -764,7 +845,7 @@ async function cgSincronizar(row, sistema, finalKgDia) {
     }
     if (error && error.code === '23505') {
       ({ error } = await sb.from('tank_logs')
-        .update({ consumption_24h_kg: kgDiaFinal, notes })
+        .update({ consumption_24h_kg: kgDiaFinal, hours_measured: payload.hours_measured, notes })
         .eq('client_uuid', row.id));
     }
     if (!error) {
@@ -816,7 +897,7 @@ function cgPintarHistorial() {
   el.innerHTML = hist.length ? hist.map((r) => `<div class="list-item">
     <strong>${esc(r.fecha)}</strong> · ${esc(r.ingenio)} · ${esc(r.sistemaLabel)}
     <div class="muted small">${r.gastoKg === null || r.gastoKg === undefined ? 'Primera lectura'
-      : `<strong>Gasto ${r.gastoKg} kg en ${r.dias} día(s) (${r.kgDia} kg/día)</strong>`}
+      : `<strong>${r.gastoKg} kg medidos${r.horasEfectivas ? ` en ${r.horasEfectivas} h efectivas${r.horasParo ? ` (paro ${r.horasParo} h)` : ''}` : ` en ${r.dias} día(s)`} · extrapolado a 24 h: ${r.kgDia} kg/día</strong>`}
     ${r.sincronizado ? '· <span class="badge ok">subido</span>' : '· <span class="badge warn">en el teléfono</span>'}</div>
     ${r.nota ? `<div class="muted small">${esc(r.nota)}</div>` : ''}</div>`).join('')
     : 'Aún no hay lecturas de consumo.';
