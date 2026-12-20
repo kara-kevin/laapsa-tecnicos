@@ -1414,6 +1414,17 @@ async function anPintarFotosServidor(list) {
   }
 }
 let anCacheRows = null;
+function anFechaCreacion(a) {
+  const c = String(a.created_at || a.createdAt || '');
+  return c ? c.slice(0, 10) : (a.anomaly_date || '—');
+}
+function anDiasAbierto(a) {
+  const ini = new Date((a.anomaly_date || anFechaCreacion(a)) + 'T00:00:00');
+  const fin = a.status === 'cerrada' && a.closure_date
+    ? new Date(a.closure_date + 'T00:00:00') : new Date();
+  if (isNaN(ini) || isNaN(fin)) return null;
+  return Math.max(0, Math.round((fin - ini) / 86400000));
+}
 function anRenderHallazgos(list, rows) {
   anCacheRows = rows;
   // Numeración del registro: cronológica por fecha de inicio (como el FOR-024).
@@ -1439,6 +1450,7 @@ function anRenderHallazgos(list, rows) {
       ${a.description ? `<div>${esc(a.description)}</div>` : ''}
       ${anFotoHtml('Evidencia fotográfica del hallazgo', a.photo_path, a._fotoHallazgoLocal)}
       <div class="muted small">A quién se reportó: ${esc(a.responsible || '—')}</div>
+      <div class="muted small">Fecha de creación: ${esc(anFechaCreacion(a))} · Días abierto: ${anDiasAbierto(a) === null ? '—' : anDiasAbierto(a)}${a.status === 'cerrada' ? '' : ' (y contando)'}</div>
       <div class="muted small">Fecha de cierre: ${a.status === 'cerrada' ? esc(a.closure_date || '—') : 'Abierta'}${a.closure_notes ? ' · ' + esc(a.closure_notes) : ''}</div>
       ${anFotoHtml('Evidencia fotográfica del cierre', a.closure_photo_path, a._fotoCierreLocal)}
       ${a.status !== 'cerrada' ? `
