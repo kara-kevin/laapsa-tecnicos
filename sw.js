@@ -10,26 +10,26 @@
  * abrir; sin red se usa la copia guardada. Al instalar, skipWaiting
  * + clients.claim y limpieza de cachés viejas.
  */
-const CACHE_NAME = 'laapsa-servicio-tecnico-v41';
+const CACHE_NAME = 'laapsa-servicio-tecnico-v42';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=40',
+  './styles.css?v=42',
   './logo-laapsa.png',
   './logo-laapsa-oscuro.png',
   './membrete-ola.png',
-  './app.js?v=40',
-  './usuarios.js?v=40',
-  './permisos.js?v=40',
-  './modulos.js?v=40',
-  './preregistro.js?v=40',
-  './zafra-anterior.js?v=40',
-  './reportes.js?v=40',
-  './compendio.js?v=40',
+  './app.js?v=42',
+  './usuarios.js?v=42',
+  './permisos.js?v=42',
+  './modulos.js?v=42',
+  './preregistro.js?v=42',
+  './zafra-anterior.js?v=42',
+  './reportes.js?v=42',
+  './compendio.js?v=42',
   './formatos/FOR-023_plantilla.xlsx',
   './formatos/FOR-024_plantilla.xlsx',
   './formatos/FOR-025_plantilla.docx',
-  './config.js?v=40',
+  './config.js?v=42',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -76,3 +76,4 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
