@@ -668,6 +668,11 @@ async function rdConsultarRevisionKara() {
         // Ajustar primero la fecha a la del reporte revisado.
         if (otraFecha) $('reg-fecha').value = fechaRev;
         const puestos = rdAplicarKara(revisada.datos);
+        /* Cotejo: si ya se calculó en Consumo del día, comparar contra
+         * el consumo escrito del reporte y dejar una sola cifra. */
+        if (typeof window.cgCotejarConReporteRD === 'function') {
+          await window.cgCotejarConReporteRD().catch(() => {});
+        }
         if (otraFecha && $('reg-fecha').value !== fechaRev) $('reg-fecha').value = fechaRev;
         const faltan = rdValidar();
         const origen = (otraFecha || otroTecnico)

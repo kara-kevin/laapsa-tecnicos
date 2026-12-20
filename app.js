@@ -44,6 +44,33 @@ const POSITIONS = [
   { label: 'Donelly', db: 'Donelly' },
 ];
 const DENSITIES = { Viscopren: 0.889, BR25000: 0.892, '46K': 0.9 };
+/* Lubricante por ingenio y aplicación, confirmado por Kevin el
+ * 20/12/2026. Es el valor por defecto de los selectores (Consumo del
+ * día y Consumos y stock) y de la tabla de stock: al cambiar de
+ * ingenio se pone el del mapa; el técnico puede cambiarlo si un día
+ * usan otro. null = LAAPSA no lubrica esa aplicación en ese ingenio
+ * (El Naranjo solo coronas; San Nicolás solo chumaceras): no sale en
+ * la tabla de stock. Claves normalizadas sin acentos (normTexto),
+ * Tala igual en ambos tándems. Densidades: 46K 0.9, Viscopren NTX
+ * 0.889, BR25000 0.892. */
+const LUBRICANTE_POR_INGENIO = {
+  'san rafael de pucte': { chumaceras: '46K', coronas: '46K' },
+  'ameca': { chumaceras: '46K', coronas: 'BR25000', transmisiones: '46K' },
+  'santa rosalia la chontalpa': { chumaceras: 'BR25000', coronas: 'BR25000' },
+  'el naranjo': { chumaceras: null, coronas: 'BR25000' },
+  'san nicolas': { chumaceras: 'BR25000', coronas: null },
+  'panuco': { chumaceras: 'Viscopren', coronas: 'Viscopren' },
+  'el mante': { chumaceras: 'Viscopren', coronas: 'Viscopren' },
+  'pedernales': { chumaceras: 'BR25000', coronas: 'BR25000' },
+  'tres valles': { chumaceras: '46K', coronas: '46K' },
+  'plan de san luis': { chumaceras: '46K', coronas: '46K' },
+  'adolfo lopez mateos': { chumaceras: '46K', coronas: '46K' },
+  'tala': { chumaceras: '46K', coronas: 'Viscopren' },
+};
+function lubricantesDeIngenio(key) {
+  const nombre = normTexto(String(key || '').split('·')[0]);
+  return LUBRICANTE_POR_INGENIO[nombre] || { chumaceras: '46K', coronas: '46K' };
+}
 const PUMPS_DEFAULT = ['Bomba 1', 'Bomba 2'];
 const PUMPS_PANUCO = ['Bomba para molinos 1 y 2', 'Bomba para molinos 3, 4 y 5', 'Bomba auxiliar 1', 'Bomba auxiliar 2'];
 // Temperaturas en TODOS los ingenios (Kevin, 15/12/2026): cada ingenio
@@ -246,10 +273,25 @@ async function asegurarPerfilPropio(forzar) {
     full_name: (pre && pre.nombre) || meta.full_name || currentUser.email || 'Técnico LAAPSA',
     email: (pre && pre.correo) || currentUser.email,
     role: (pre && pre.rol) || meta.role || 'technician',
+    nivel: (pre && pre.nivel) || ((pre && pre.rol === 'admin') ? 3 : 2),
   };
   if (!fila.email) return false;
   try {
-    const { error } = await sb.from('profiles').upsert(fila, { onConflict: 'id' });
+    // Si el perfil ya existe NO se pisan role/nivel (un admin pudo
+    // cambiarlos en BD); solo se refrescan nombre/correo. Si la
+    // columna nivel aún no existe en BD, se inserta sin ella.
+    const { data: existente } = await sb.from('profiles').select('id').eq('id', fila.id).maybeSingle();
+    let error = null;
+    if (existente) {
+      ({ error } = await sb.from('profiles')
+        .update({ full_name: fila.full_name, email: fila.email }).eq('id', fila.id));
+    } else {
+      ({ error } = await sb.from('profiles').insert(fila));
+      if (error && /nivel/i.test(error.message || '')) {
+        const sinNivel = { ...fila }; delete sinNivel.nivel;
+        ({ error } = await sb.from('profiles').insert(sinNivel));
+      }
+    }
     if (error) throw error;
     perfilAseguradoUid = currentUser.id;
     if (!currentProfile) currentProfile = { ...fila };
@@ -439,12 +481,12 @@ async function showApp() {
   pill.textContent = testMode ? 'Prueba · Modo prueba' : ((typeof identidadGuardada === 'function' && identidadGuardada()) ? identidadGuardada().nombre : (currentProfile ? currentProfile.full_name : (currentUser.email || '')));
   await loadReferenceData();
   buildSelectors();
-  showView('hoy');
-  await loadHoy();
+  showView('checador');
   await updateSyncBar();
   subscribeRealtime();
   if (typeof pintarAdmin === 'function') pintarAdmin();
   if (typeof aplicarAsignacion === 'function') aplicarAsignacion();
+  if (typeof cargarPermisos === 'function') cargarPermisos();
   if (!testMode && navigator.onLine) { await asegurarPerfilPropio(); flushOutbox(); }
 }
 function showLogin() {
@@ -472,7 +514,9 @@ $('exit-test-btn').addEventListener('click', exitTestMode);
 /* Login: usuarios precargados en usuarios.js */
 $('logout-btn').addEventListener('click', async () => {
   if (testMode) { await exitTestMode(); return; }
-  await sb.auth.signOut(); currentUser = null; currentProfile = null; perfilAseguradoUid = null; showLogin();
+  await sb.auth.signOut(); currentUser = null; currentProfile = null; perfilAseguradoUid = null;
+  if (typeof grantsIngenioKeys !== 'undefined') { grantsIngenioKeys = []; try { localStorage.removeItem(GRANTS_CACHE_KEY); } catch (e) { /* */ } }
+  showLogin();
 });
 sb.auth.onAuthStateChange(async (_ev, session) => {
   if (session && !currentUser) { currentUser = session.user; await loadProfile(); showApp(); }
@@ -540,6 +584,8 @@ function repararIngenioId(item, items) {
 
 /* ---------- Navigation ---------- */
 function showView(name) {
+  if (['hoy', 'reportes-fisicos', 'admin', 'compendio'].includes(name) &&
+      typeof esAdminChecador === 'function' && !esAdminChecador()) name = 'checador';
   document.body.classList.toggle('viendo-detalle-for021', name === 'detalle-registro');
   document.querySelectorAll('#nav button[data-view]').forEach((b) => b.classList.toggle('active',
     b.dataset.view === name || (name === 'detalle-registro' && b.dataset.view === 'historial')));
@@ -551,6 +597,8 @@ function showView(name) {
   if (name === 'reporte') loadReporte();
   if (name === 'checador') loadChecador();
   if (name === 'reportes-fisicos') loadReportesFisicos();
+  if (name === 'admin' && typeof pintarAdmin === 'function') pintarAdmin();
+  if (name === 'compendio' && typeof loadCompendio === 'function') loadCompendio();
 }
 document.querySelectorAll('#nav button[data-view]').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
 
@@ -581,6 +629,7 @@ function buildSelectors() {
     const v = densities[lub]; if (v) $(inputId).value = v;
   };
   setDen('tk-lub-ch', 'tk-den-ch', 'Viscopren');
+  setDen('tk-lub-co', 'tk-den-co', 'Viscopren');
   updatePumpOptions();
   buildTempGrid();
 }
@@ -738,8 +787,19 @@ $('registrar-form').addEventListener('submit', async (e) => {
         `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
         `existencias kg trasvase ${($('rd-med-trasvase-kg')||{}).value || '—'}, coronas ${($('rd-med-coronas-kg')||{}).value || '—'}, ` +
         `Farval 1 ${($('rd-med-farval1-kg')||{}).value || '—'}, Farval 2 ${($('rd-med-farval2-kg')||{}).value || '—'}; ` +
-        `consumo chumaceras ${$('reg-consumo-dia').value || '—'} kg, coronas ${($('rd-consumo-coronas')||{}).value || '—'} kg; ` +
+        `consumo chumaceras ${$('reg-consumo-dia').value || '—'} kg, coronas ${($('rd-consumo-coronas')||{}).value || '—'} kg, transmisiones ${($('rd-consumo-transmisiones')||{}).value || '—'} kg; ` +
         `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día.`,
+        (() => { try {
+          const canon = JSON.parse(localStorage.getItem('laapsa_consumo_canonico_v1') || '{}');
+          const reg = canon[normTexto(ingenioKey(ing)) + '|' + ($('reg-fecha').value || todayMX())];
+          if (!reg || !reg.sistemas) return '';
+          const campoRD = { chumaceras: 'reg-consumo-dia', coronas: 'rd-consumo-coronas', transmisiones: 'rd-consumo-transmisiones' };
+          const det = Object.entries(reg.sistemas).map(([sis, v]) => {
+            const enRD = $(campoRD[sis]) && $(campoRD[sis]).value !== '' ? Number($(campoRD[sis]).value) : v.final;
+            return `${sis}: calculado ${v.calculado} kg, reporte a mano ${v.reporte === null || v.reporte === undefined ? '—' : v.reporte + ' kg'}, final ${enRD} kg (${enRD === v.final ? v.fuente : 'ajustado en Registro del día'})`;
+          }).join('; ');
+          return `cotejo consumo: ${reg.estado}; ${det}.`;
+        } catch (e) { return ''; } })(),
         (typeof rdChecklistResumen === 'function' ? rdChecklistResumen() : ''),
         (typeof rdTempsNoTomadasResumen === 'function' ? rdTempsNoTomadasResumen() : '')].filter(Boolean).join('\n'),
     };
@@ -788,9 +848,209 @@ $('registrar-form').addEventListener('submit', async (e) => {
   }
 });
 
+
+/* ---------- Técnicos hoy (solo nivel 3): semáforo de chequeo ----------
+ * Azul: ya checó salida hoy. Verde: entrada hoy, aún sin salida.
+ * Rojo: última entrada hace 2 días o más (o nunca). Amarillo: aún
+ * no checa entrada hoy pero sí ayer. Prioridad azul > verde > rojo
+ * > amarillo. Días = días calendario America/Mexico_City entre la
+ * fecha de la última entrada y hoy. checkins: type entrada/salida,
+ * recorded_at, user_id -> profiles y nombre en note ("Nombre · lugar"). */
+function fechaMXde(ts) {
+  return new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+}
+function horaMXde(ts) {
+  return new Date(ts).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit' });
+}
+function diasCalendario(desde, hasta) {
+  return Math.round((Date.parse(hasta + 'T00:00:00Z') - Date.parse(desde + 'T00:00:00Z')) / 86400000);
+}
+async function loadTecnicosHoy() {
+  const el = $('hoy-tecnicos');
+  if (!el) return;
+  const tecnicos = (typeof USUARIOS_PRE !== 'undefined' ? USUARIOS_PRE : [])
+    .filter((u) => (u.nivel || (u.rol === 'admin' ? 3 : 2)) === 2);
+  const ingenioDe = (u) => {
+    const a = (typeof ASIGNACIONES !== 'undefined') ? ASIGNACIONES[u.correo] : null;
+    return a && a.ingenios.length ? a.ingenios.join(' / ') : 'Sin ingenio asignado';
+  };
+  if (testMode) {
+    el.innerHTML = '<p class="muted small">Modo prueba: el semáforo de chequeo se llena con los chequeos reales de Supabase.</p>' +
+      tecnicos.map((u) => `<div class="list-item tecnico-hoy"><span class="estado-circulo rojo"></span><div><strong>${esc(u.nombre)}</strong> <span class="muted small">· ${esc(ingenioDe(u))}</span><div class="muted small">Sin registro</div></div></div>`).join('');
+    return;
+  }
+  try {
+    const desde = new Date(Date.now() - 7 * 86400000).toISOString();
+    const [chk, ult, prof] = await Promise.all([
+      sb.from('checkins').select('user_id,type,recorded_at,note')
+        .gte('recorded_at', desde).order('recorded_at', { ascending: true }).limit(1000),
+      // Últimas entradas sin límite de fecha: para decir la fecha real
+      // de la última entrada aunque haya sido hace más de 7 días.
+      sb.from('checkins').select('user_id,type,recorded_at,note')
+        .eq('type', 'entrada').order('recorded_at', { ascending: false }).limit(500),
+      sb.from('profiles').select('id,full_name,email'),
+    ]);
+    if (chk.error) throw chk.error;
+    const perfilPorId = new Map((prof.data || []).map((x) => [x.id, x]));
+    const pending = (await outboxAll()).filter((i) => i.table === 'checkins' && !i.testOnly)
+      .map((i) => ({ ...i.payload, _pending: true }));
+    const vistos = new Set();
+    const rows = [...(chk.data || []), ...(ult.data || []), ...pending]
+      .filter((r) => { const k = `${r.user_id}|${r.type}|${r.recorded_at}`; if (vistos.has(k)) return false; vistos.add(k); return true; })
+      .sort((a, b) => String(a.recorded_at).localeCompare(String(b.recorded_at)));
+    // Nombre corto precargado vs nombre completo en note/perfil:
+    // coincide si nombre y primer apellido aparecen en el texto.
+    const esDe = (r, u) => {
+      const perfil = perfilPorId.get(r.user_id);
+      if (perfil && String(perfil.email || '').toLowerCase() === u.correo) return true;
+      const texto = normTexto(`${(r.note || '').split(' · ')[0]} ${(perfil && perfil.full_name) || ''}`);
+      const partes = normTexto(u.nombre).split(' ');
+      return texto.includes(partes[0]) && texto.includes(partes[1]);
+    };
+    const hoy = todayMX();
+    el.innerHTML = tecnicos.map((u) => {
+      const suyos = rows.filter((r) => esDe(r, u));
+      const entradas = suyos.filter((r) => r.type === 'entrada');
+      const entradaHoy = entradas.filter((r) => fechaMXde(r.recorded_at) === hoy).pop();
+      const salidaHoy = suyos.filter((r) => r.type === 'salida' && fechaMXde(r.recorded_at) === hoy).pop();
+      const ultimaEntrada = entradas[entradas.length - 1];
+      const dias = ultimaEntrada ? diasCalendario(fechaMXde(ultimaEntrada.recorded_at), hoy) : null;
+      let color, estado;
+      if (salidaHoy) {
+        color = 'azul';
+        estado = `Ya checó salida hoy · Salida ${horaMXde(salidaHoy.recorded_at)}` +
+          (entradaHoy ? ` · Entrada ${horaMXde(entradaHoy.recorded_at)}` : '');
+      } else if (entradaHoy) {
+        color = 'verde';
+        estado = `Ya checó entrada hoy · Entrada ${horaMXde(entradaHoy.recorded_at)} · Aún sin salida`;
+      } else if (dias === null || dias >= 2) {
+        color = 'rojo';
+        estado = ultimaEntrada
+          ? `Sin entrada hace ${dias} días · Última entrada: ${fechaMXde(ultimaEntrada.recorded_at)} ${horaMXde(ultimaEntrada.recorded_at)}`
+          : 'Sin registro de entrada';
+      } else {
+        color = 'amarillo';
+        estado = `Aún no checa entrada hoy · Última entrada: ayer ${horaMXde(ultimaEntrada.recorded_at)}`;
+      }
+      return `<div class="list-item tecnico-hoy"><span class="estado-circulo ${color}" title="${esc(estado)}"></span><div><strong>${esc(u.nombre)}</strong> <span class="muted small">· ${esc(ingenioDe(u))}</span><div class="muted small">${esc(estado)}</div></div></div>`;
+    }).join('');
+  } catch (e) {
+    el.innerHTML = `<p class="muted small">No se pudo cargar el chequeo de los técnicos (${esc(e.message || e)}). Si es por permisos, falta aplicar en Supabase la policy de checkins propio-o-administrador.</p>`;
+  }
+}
+
+/* Consumos del día por ingenio (solo nivel 3, en Hoy): monitor que
+ * se reinicia cada día porque solo lee captures con capture_date =
+ * hoy (America/Mexico_City); no borra históricos. Fuente: Registro
+ * del día en captures — chumaceras en consumption_day_kg y coronas
+ * en notes («consumo chumaceras X kg, coronas Y kg, transmisiones
+ * Z kg» — transmisiones abiertas, caso Ameca), que es donde
+ * la app las guarda. Último registro del día por ingenio, sin sumar
+ * duplicados. Mezcla pendientes locales de este teléfono. */
+async function loadConsumosHoy() {
+  const el = $('hoy-consumos');
+  if (!el) return;
+  const hoy = todayMX();
+  const fechaEl = $('hoy-consumos-fecha');
+  if (fechaEl) fechaEl.textContent = hoy;
+  const num = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? null : Number(v);
+  const parseKg = (c) => {
+    const m = /consumo chumaceras\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg/i.exec(c.notes || '');
+    const mt = /transmisi[oó]n(?:es)?(?:\s+abiertas)?\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg/i.exec(c.notes || '');
+    const deNota = (s) => (!s || s === '—') ? null : num(s.replace(',', '.'));
+    return {
+      chumaceras: num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null),
+      coronas: m ? deNota(m[2]) : null,
+      transmisiones: mt ? deNota(mt[1]) : null,
+    };
+  };
+  try {
+    let rows = [];
+    if (!testMode) {
+      const { data, error } = await sb.from('captures')
+        .select('client_uuid,ingenio_id,technician_name,consumption_day_kg,notes,created_at')
+        .eq('capture_date', hoy).order('created_at', { ascending: true }).limit(500);
+      if (error) throw error;
+      rows = (data || []).map((c) => ({ ...c, ingenio: ingenioNombrePorId(c.ingenio_id), hora: c.created_at }));
+    }
+    const locales = registrosLocales().filter((r) => r.capture_date === hoy)
+      .map((r) => ({ ...r, hora: r.guardadoAt || null }));
+    const porUuid = new Map();
+    [...rows, ...locales].forEach((r) => {
+      const k = r.client_uuid || `${r.ingenio}|${r.hora}`;
+      porUuid.set(k, r);
+    });
+    const ultimoPorIngenio = new Map();
+    [...porUuid.values()]
+      .sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')))
+      .forEach((r) => { if (r.ingenio) ultimoPorIngenio.set(normTexto(r.ingenio), r); });
+    let totCh = 0, totCor = 0, totTra = 0, conReporte = 0;
+    const filas = INGENIOS.map((ing) => {
+      const nombre = ingenioKey(ing);
+      const r = ultimoPorIngenio.get(normTexto(nombre));
+      if (!r) return `<tr class="sin-reporte"><td><span class="estado-circulo gris"></span> ${esc(nombre)}</td><td colspan="3" class="muted">sin reporte hoy</td></tr>`;
+      const kg = parseKg(r);
+      conReporte++;
+      if (kg.chumaceras !== null) totCh += kg.chumaceras;
+      if (kg.coronas !== null) totCor += kg.coronas;
+      if (kg.transmisiones !== null) totTra += kg.transmisiones;
+      const fmt = (v) => v === null ? '—' : `${Math.round(v * 10) / 10} kg`;
+      return `<tr><td><span class="estado-circulo verde"></span> <strong>${esc(nombre)}</strong><div class="muted small">${esc(r.technician_name || '')}${r.hora ? ' · ' + horaMXde(r.hora) : ''}</div></td><td><strong>${fmt(kg.chumaceras)}</strong></td><td><strong>${fmt(kg.coronas)}</strong></td><td><strong>${fmt(kg.transmisiones)}</strong></td></tr>`;
+    }).join('');
+    el.innerHTML = `<table class="tabla-consumos"><thead><tr><th>Ingenio</th><th>Consumo chumaceras</th><th>Consumo coronas</th><th>Consumo transmisiones abiertas</th></tr></thead><tbody>${filas}</tbody><tfoot><tr><td>Total del día (${conReporte} con reporte)</td><td><strong>${Math.round(totCh * 10) / 10} kg</strong></td><td><strong>${Math.round(totCor * 10) / 10} kg</strong></td><td><strong>${Math.round(totTra * 10) / 10} kg</strong></td></tr></tfoot></table>`;
+  } catch (e) {
+    el.innerHTML = `<p class="muted small">No se pudieron cargar los consumos de hoy (${esc(e.message || e)}).</p>`;
+  }
+}
+
+
+/* Anomalías abiertas (solo nivel 3, en Hoy): tabla breve de todos
+ * los ingenios, la más vieja primero. Reusa tabla anomalies +
+ * pendientes locales, igual que loadAnomalias, sin filtro por
+ * ingenio porque Hoy es de administradores. Si falla, solo esta
+ * tarjeta lo indica y el resto de Hoy sigue. */
+async function loadAnomaliasAbiertasHoy() {
+  const el = $('hoy-anomalias');
+  if (!el) return;
+  const conteoEl = $('hoy-anomalias-conteo');
+  try {
+    let rows = [];
+    if (!testMode) {
+      const { data, error } = await sb.from('anomalies')
+        .select('id,client_uuid,title,status,anomaly_date,ingenio_id,responsible,created_at')
+        .eq('status', 'abierta').order('anomaly_date', { ascending: true }).limit(500);
+      if (error) throw error;
+      rows = data || [];
+    }
+    const enServidor = new Set(rows.map((a) => a.client_uuid));
+    for (const it of await localRows('anomalies')) {
+      if (it.payload.status !== 'abierta' || enServidor.has(it.payload.client_uuid)) continue;
+      if (!testMode && it.testOnly) continue;
+      rows.push({ ...it.payload, createdAt: it.createdAt, _pendiente: !testMode });
+    }
+    const abiertas = rows
+      .map((a) => ({ ...a, _dias: anDiasAbierto(a) }))
+      .sort((a, b) => (b._dias ?? -1) - (a._dias ?? -1));
+    if (conteoEl) conteoEl.textContent = abiertas.length;
+    if (!abiertas.length) { el.innerHTML = '<p class="muted">Sin anomalías abiertas</p>'; return; }
+    const filas = abiertas.map((a) => `<tr>
+      <td><strong>${esc(anIngenioNombre(a))}</strong></td>
+      <td>${esc(a.title || '—')}${a._pendiente ? ' <span class="badge warn">pendiente de subir</span>' : ''}
+        <div class="muted small">Creada: ${esc(anFechaCreacion(a))}${a.responsible ? ' · Reportada a: ' + esc(a.responsible) : ''}</div></td>
+      <td><strong>${a._dias === null ? '—' : a._dias}</strong></td></tr>`).join('');
+    el.innerHTML = `<table class="tabla-consumos tabla-anomalias"><thead><tr><th>Ingenio</th><th>Hallazgo</th><th>Días abierto</th></tr></thead><tbody>${filas}</tbody></table>`;
+  } catch (e) {
+    if (conteoEl) conteoEl.textContent = '';
+    el.innerHTML = `<p class="muted small">No se pudieron cargar las anomalías abiertas (${esc(e.message || e)}).</p>`;
+  }
+}
+
 /* ---------- Hoy / Historial ---------- */
 async function loadHoy() {
   $('hoy-fecha').textContent = todayMX();
+  loadTecnicosHoy();
+  loadConsumosHoy();
+  loadAnomaliasAbiertasHoy();
   if (testMode) {
     // Local only: counts come from the outbox, no Supabase calls.
     const today = todayMX();
@@ -800,22 +1060,19 @@ async function loadHoy() {
     const maxT = temps.length ? Math.max(...temps.map((t) => Number(t.temperature_c))) : null;
     $('hoy-resumen').innerHTML = `<p>Registros hoy: <strong>${caps.length}</strong> · Anomalías abiertas: <strong>${anoms.length}</strong> · Temp. máxima hoy: <strong>${maxT === null ? '—' : maxT + ' °C'}</strong></p><p class="muted small">Modo prueba — solo datos de este teléfono.</p>`;
     $('hoy-ingenios').textContent = caps.length ? [...new Set(caps.map((c) => c.technician_name || 'Prueba'))].join(', ') : 'Aún no hay registros hoy.';
-    $('hoy-anomalias').innerHTML = anoms.length
-      ? anoms.map((a) => `<div class="list-item"><strong>${esc(a.title)}</strong></div>`).join('')
-      : 'Sin anomalías abiertas.';
     return;
   }
   try {
     const today = todayMX();
     const { data: caps } = await sb.from('captures').select('id,ingenio_id,technician_name').eq('capture_date', today).limit(100);
     const { data: anoms } = await sb.from('anomalies').select('id,title,ingenio_id').eq('status', 'abierta').limit(50);
-    const { data: temps } = await sb.from('temperature_readings').select('temperature_c').eq('capture_date', today).limit(1000);
-    const maxT = temps && temps.length ? Math.max(...temps.map((t) => Number(t.temperature_c))) : null;
-    $('hoy-resumen').innerHTML = `<p>Registros hoy: <strong>${caps ? caps.length : 0}</strong> · Anomalías abiertas: <strong>${anoms ? anoms.length : 0}</strong> · Temp. máxima hoy: <strong>${maxT === null ? '—' : maxT + ' °C'}</strong></p>`;
-    $('hoy-ingenios').textContent = caps && caps.length ? [...new Set(caps.map((c) => c.technician_name || c.ingenio_id))].join(', ') : 'Aún no hay registros hoy.';
-    $('hoy-anomalias').innerHTML = anoms && anoms.length
-      ? anoms.map((a) => `<div class="list-item"><strong>${esc(a.title)}</strong></div>`).join('')
-      : 'Sin anomalías abiertas.';
+    const { data: temps } = await sb.from('temperature_readings').select('temperature_c,ingenio_id').eq('capture_date', today).limit(1000);
+    const capsV = filtrarPorIngenio(caps, null, (c) => c.ingenio_id);
+    const anomsV = filtrarPorIngenio(anoms, null, (a) => a.ingenio_id);
+    const tempsV = filtrarPorIngenio(temps, null, (t) => t.ingenio_id);
+    const maxT = tempsV.length ? Math.max(...tempsV.map((t) => Number(t.temperature_c))) : null;
+    $('hoy-resumen').innerHTML = `<p>Registros hoy: <strong>${capsV.length}</strong> · Anomalías abiertas: <strong>${anomsV.length}</strong> · Temp. máxima hoy: <strong>${maxT === null ? '—' : maxT + ' °C'}</strong></p>`;
+    $('hoy-ingenios').textContent = capsV.length ? [...new Set(capsV.map((c) => c.technician_name || c.ingenio_id))].join(', ') : 'Aún no hay registros hoy.';
   } catch (e) {
     $('hoy-resumen').textContent = 'Sin conexión a Supabase (¿esquema aún no aplicado?). Los datos guardados en el teléfono se subirán al volver internet.';
   }
@@ -876,7 +1133,7 @@ async function loadHistorial() {
       avisoRemoto = 'No se pudo cargar Supabase (' + (e.message || e) + '). Ves los registros de este teléfono.';
     }
   }
-  let rows = [...porUuid.values()];
+  let rows = filtrarPorIngenio([...porUuid.values()], (c) => c.ingenio, (c) => c.ingenio_id);
   if (filtroFecha) rows = rows.filter((c) => c.capture_date === filtroFecha);
   if (filtroIngenio) rows = rows.filter((c) => c.ingenio === filtroIngenio ||
     (c.ingenio_id && ingenioIdByKey(filtroIngenio) === c.ingenio_id));
@@ -945,6 +1202,8 @@ function for021ParseNotes(notes) {
   if (calc) out.campos['rd-consumo-calc']=calc[1];
   const cons = /consumo chumaceras\s*([0-9]+(?:[.,][0-9]+)?)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i.exec(txt);
   if (cons) { out.campos['reg-consumo-dia']=cons[1]; out.campos['rd-consumo-coronas']=cons[2]; }
+  const tra = /transmisi[oó]n(?:es)?(?:\s+abiertas)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i.exec(txt);
+  if (tra) out.campos['rd-consumo-transmisiones']=tra[1];
   const ex = /existencias kg trasvase\s*([^,;]+),\s*coronas\s*([^,;]+),\s*Farval 1\s*([^,;]+),\s*Farval 2\s*([^;]+)/i.exec(txt);
   if (ex) { out.campos['rd-med-trasvase-kg']=ex[1].trim(); out.campos['rd-med-coronas-kg']=ex[2].trim(); out.campos['rd-med-farval1-kg']=ex[3].trim(); out.campos['rd-med-farval2-kg']=ex[4].trim(); }
   const cor = /coronas por (tiempo|ciclos).*?(?:ciclos\s*([^,;]+),)?\s*trabajo\s*([^,;]+),\s*descanso\/paro\s*([^;]+)/i.exec(txt);
@@ -1434,9 +1693,12 @@ function anRenderHallazgos(list, rows) {
   ordenadas.forEach((a, i) => { a._no = i + 1; });
   const filtroIng = ($('an-filtro-ingenio') || {}).value || '';
   const q = (($('an-buscar') || {}).value || '').trim().toLowerCase();
+  const filtroEstado = ($('an-filtro-estado') || {}).value || '';
   const visibles = ordenadas.filter((a) => {
     if (filtroIng && ingenioIdByKey(filtroIng) !== a.ingenio_id &&
         normTexto(anIngenioNombre(a)) !== normTexto(filtroIng)) return false;
+    if (filtroEstado === 'abierta' && a.status === 'cerrada') return false;
+    if (filtroEstado === 'cerrada' && a.status !== 'cerrada') return false;
     if (q && !`${a.title} ${a.description || ''} ${a.responsible || ''} ${anIngenioNombre(a)} ${a.anomaly_date}`.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -1523,7 +1785,7 @@ async function loadAnomalias() {
       _fotoHallazgoLocal: it.photoBlob ? URL.createObjectURL(it.photoBlob) : null,
       _fotoCierreLocal: it.payload.closure_photo_local || null,
     }));
-    anRenderHallazgos(list, rows);
+    anRenderHallazgos(list, filtrarPorIngenio(rows, (a) => anIngenioNombre(a), (a) => a.ingenio_id));
     return;
   }
   try {
@@ -1551,11 +1813,11 @@ async function loadAnomalias() {
         _fotoCierreLocal: it.payload.closure_photo_local || null,
       });
     }
-    anRenderHallazgos(list, rows);
+    anRenderHallazgos(list, filtrarPorIngenio(rows, (a) => anIngenioNombre(a), (a) => a.ingenio_id));
   } catch (e) { list.textContent = 'No se pudo cargar: ' + (e.message || e); }
 }
 document.addEventListener('input', (e) => {
-  if (e.target && (e.target.id === 'an-buscar' || e.target.id === 'an-filtro-ingenio')) {
+  if (e.target && (e.target.id === 'an-buscar' || e.target.id === 'an-filtro-ingenio' || e.target.id === 'an-filtro-estado')) {
     const list = $('anomalias-list');
     if (list && anCacheRows) anRenderHallazgos(list, anCacheRows); else loadAnomalias();
   }
@@ -1592,6 +1854,21 @@ bindTankCalc('ch', 23);
 bindTankCalc('co', 28.8);
 $('tk-lub-ch').addEventListener('change', () => { $('tk-den-ch').value = densities[$('tk-lub-ch').value] ?? ''; });
 $('tk-lub-co').addEventListener('change', () => { $('tk-den-co').value = densities[$('tk-lub-co').value] ?? ''; });
+/* Al elegir ingenio, los selectores de lubricante se ponen como dice
+ * el mapa (Kevin 20/12/2026); después el técnico puede cambiarlos si
+ * un día usan otro. La aplicación que LAAPSA no lubrica en ese
+ * ingenio (El Naranjo chumaceras, San Nicolás coronas) se oculta. */
+function aplicarLubricantesStock() {
+  const lubs = lubricantesDeIngenio($('tk-ingenio').value);
+  [['ch', 'chumaceras'], ['co', 'coronas']].forEach(([prefix, ap]) => {
+    const card = $(prefix === 'ch' ? 'tk-chumaceras' : 'tk-coronas');
+    if (card) card.classList.toggle('hidden', !lubs[ap]);
+    if (lubs[ap]) {
+      $(`tk-lub-${prefix}`).value = lubs[ap];
+      $(`tk-den-${prefix}`).value = densities[lubs[ap]] ?? DENSITIES[lubs[ap]] ?? '';
+    }
+  });
+}
 
 async function saveTank(prefix, circuit, tankKind, radius) {
   const sel = $('tk-ingenio').value;
@@ -1630,7 +1907,176 @@ async function saveTank(prefix, circuit, tankKind, radius) {
 }
 $('tk-guardar-ch').addEventListener('click', () => saveTank('ch', 'Chumaceras', 'Farval', 23));
 $('tk-guardar-co').addEventListener('click', () => saveTank('co', 'Coronas', 'Tambo', 28.8));
+/* Tabla de stock (Kevin 20/12/2026): Lubricante | Aplicación |
+ * Promedio semanal | Días cubiertos, por el ingenio elegido en
+ * tk-ingenio (guard de permisos en permisos.js). Promedio: consumo
+ * diario de los últimos 7 días desde captures (dato final cotejado
+ * en notes/consumption_day_kg), último registro por día. Stock:
+ * existencia en sistemas del último Registro del día (existencias
+ * kg en notes) + tambos de almacén (inventario del último registro
+ * o stock_items; en modo prueba, movimientos locales). Si ambas
+ * aplicaciones usan el mismo lubricante, el almacén se reparte en
+ * proporción al promedio de cada aplicación. */
+const KG_POR_TAMBO = { '46K': 180, Viscopren: 190, BR25000: 180 };
+const NOMBRE_LUBRICANTE = { '46K': '46K', Viscopren: 'Viscopren NTX', BR25000: 'BR25000' };
+function claveLubricante(s) {
+  const n = normTexto(s || '');
+  if (n.includes('46k')) return '46K';
+  if (n.includes('ntx') || n.includes('viscopren')) return 'Viscopren';
+  if (n.includes('25000')) return 'BR25000';
+  return null;
+}
+async function loadTablaStock() {
+  const el = $('tk-tabla-stock');
+  if (!el) return;
+  const sel = $('tk-ingenio').value;
+  const ingEl = $('tk-stock-ingenio');
+  if (ingEl) ingEl.textContent = sel || 'elige ingenio';
+  if (!sel) { el.innerHTML = '<p class="muted">Elige el ingenio para ver su stock.</p>'; return; }
+  if (typeof puedeVerIngenioKey === 'function' && !puedeVerIngenioKey(sel)) {
+    el.innerHTML = '<p class="muted">Sin autorización para ver datos de este ingenio.</p>'; return;
+  }
+  const num = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? null : Number(v);
+  const deNota = (s) => (!s || s === '—') ? null : num(String(s).replace(',', '.'));
+  try {
+    const hoy = todayMX();
+    const desde = new Date(hoy + 'T12:00:00'); desde.setDate(desde.getDate() - 6);
+    const desdeTxt = desde.toISOString().slice(0, 10);
+    const ingId = ingenioIdByKey(sel);
+    let caps = [];
+    let tambosAlmacen = {}; // clave lubricante -> tambos
+    if (!testMode) {
+      let q = sb.from('captures')
+        .select('client_uuid,ingenio_id,capture_date,consumption_day_kg,notes,created_at')
+        .gte('capture_date', desdeTxt).lte('capture_date', hoy)
+        .order('created_at', { ascending: true }).limit(500);
+      if (ingId) q = q.eq('ingenio_id', ingId);
+      const { data, error } = await q;
+      if (error) throw error;
+      caps = (data || []).map((c) => ({ ...c, ingenio: ingenioNombrePorId(c.ingenio_id), hora: c.created_at }));
+      // Último registro del ingenio (para inventario/existencias, aunque sea anterior a la ventana).
+      let qUlt = sb.from('captures').select('client_uuid,ingenio_id,capture_date,notes,created_at')
+        .order('capture_date', { ascending: false }).order('created_at', { ascending: false }).limit(50);
+      if (ingId) qUlt = qUlt.eq('ingenio_id', ingId);
+      const { data: ult } = await qUlt;
+      (ult || []).forEach((c) => caps.push({ ...c, ingenio: ingenioNombrePorId(c.ingenio_id), hora: c.created_at, _soloStock: true }));
+      const { data: stockCrudo } = await sb.from('stock_items').select('lubricant,drums_on_hand,ingenio_id');
+      filtrarPorIngenio(stockCrudo, null, (x) => x.ingenio_id)
+        .filter((s) => !ingId || s.ingenio_id === ingId)
+        .forEach((s) => { const k = claveLubricante(s.lubricant); if (k) tambosAlmacen[k] = Number(s.drums_on_hand) || 0; });
+    } else {
+      const movs = (await localRows('stock_movements')).map((i) => i.payload)
+        .filter((m) => !ingId || !m.ingenio_id || m.ingenio_id === ingId);
+      movs.forEach((m) => { const k = claveLubricante(m.lubricant); if (k) tambosAlmacen[k] = (tambosAlmacen[k] || 0) + (Number(m.signed_drums) || 0); });
+    }
+    registrosLocales()
+      .filter((r) => normTexto(r.ingenio || '') === normTexto(sel))
+      .forEach((r) => caps.push({ ...r, hora: r.guardadoAt || null }));
+    const porUuid = new Map();
+    caps.filter((c) => normTexto(c.ingenio || '') === normTexto(sel))
+      .forEach((c) => porUuid.set(c.client_uuid || `${c.capture_date}|${c.hora}`, c));
+    const registros = [...porUuid.values()]
+      .sort((a, b) => String(a.capture_date).localeCompare(String(b.capture_date)) ||
+        String(a.hora || '').localeCompare(String(b.hora || '')));
+    // Promedio últimos 7 días: último registro de cada día.
+    const porDia = new Map();
+    registros.filter((c) => !c._soloStock && c.capture_date >= desdeTxt && c.capture_date <= hoy)
+      .forEach((c) => porDia.set(c.capture_date, c));
+    const parseConsumo = (c) => {
+      const m = /consumo chumaceras\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg(?:,\s*transmisiones\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg)?/i.exec(c.notes || '');
+      return {
+        chumaceras: num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null),
+        coronas: m ? deNota(m[2]) : null,
+        transmisiones: m ? deNota(m[3]) : null,
+      };
+    };
+    const promedio = {};
+    for (const ap of ['chumaceras', 'coronas', 'transmisiones']) {
+      const vals = [...porDia.values()].map((c) => parseConsumo(c)[ap]).filter((v) => v !== null);
+      promedio[ap] = vals.length ? { kgDia: vals.reduce((a, v) => a + v, 0) / vals.length, dias: vals.length } : null;
+    }
+    // Stock: inventario y existencias del registro más reciente que los traiga.
+    let invTambos = null, existencias = null, fechaStock = null;
+    for (const c of [...registros].reverse()) {
+      const txt = c.notes || '';
+      if (!invTambos) {
+        const inv = /inventario tambos 46K\s*([^,;]+),\s*NTX\s*([^,;]+),\s*25000\s*([^;]+)/i.exec(txt);
+        if (inv) {
+          invTambos = { '46K': deNota(inv[1]), Viscopren: deNota(inv[2]), BR25000: deNota(inv[3]) };
+          fechaStock = fechaStock || c.capture_date;
+        }
+      }
+      if (!existencias) {
+        const ex = /existencias kg trasvase\s*([^,;]+),\s*coronas\s*([^,;]+),\s*Farval 1\s*([^,;]+),\s*Farval 2\s*([^;]+)/i.exec(txt);
+        if (ex) {
+          const tra = deNota(ex[1]), cor = deNota(ex[2]), f1 = deNota(ex[3]), f2 = deNota(ex[4]);
+          existencias = {
+            chumaceras: (tra === null && f1 === null && f2 === null) ? null : (tra || 0) + (f1 || 0) + (f2 || 0),
+            coronas: cor,
+          };
+          fechaStock = fechaStock || c.capture_date;
+        }
+      }
+      if (invTambos && existencias) break;
+    }
+    if (invTambos) Object.entries(invTambos).forEach(([k, v]) => { if (v !== null) tambosAlmacen[k] = v; });
+    /* Renglones según el mapa del ingenio: solo las aplicaciones que
+     * LAAPSA lubrica ahí (El Naranjo solo coronas, San Nicolás solo
+     * chumaceras) y en Ameca también transmisiones abiertas. El
+     * lubricante sale del selector (que al elegir ingenio se pone
+     * como dice el mapa); transmisiones no tiene selector: va el del
+     * mapa. */
+    const lubsMapa = lubricantesDeIngenio(sel);
+    const aplicaciones = [
+      { clave: 'chumaceras', nombre: 'Chumaceras', lubricante: $('tk-lub-ch').value },
+      { clave: 'coronas', nombre: 'Coronas', lubricante: $('tk-lub-co').value },
+      { clave: 'transmisiones', nombre: 'Transmisiones abiertas', lubricante: lubsMapa.transmisiones },
+    ].filter((ap) => lubsMapa[ap.clave]);
+    /* Almacén compartido: si dos aplicaciones usan el mismo lubricante
+     * (ej. Ameca chumaceras y transmisiones con 46K), los tambos se
+     * reparten en proporción al promedio de cada una. */
+    const porLubricante = {};
+    aplicaciones.forEach((ap) => { (porLubricante[ap.lubricante] = porLubricante[ap.lubricante] || []).push(ap); });
+    const fmt1 = (v) => Math.round(v * 10) / 10;
+    const filas = aplicaciones.map((ap) => {
+      const prom = promedio[ap.clave];
+      const tambos = tambosAlmacen[ap.lubricante];
+      const kgAlmacenTotal = (tambos === undefined || tambos === null) ? null : tambos * KG_POR_TAMBO[ap.lubricante];
+      const compartido = porLubricante[ap.lubricante].length > 1;
+      let kgAlmacen = kgAlmacenTotal;
+      if (compartido && kgAlmacenTotal !== null) {
+        const sumaProm = porLubricante[ap.lubricante]
+          .reduce((a, otra) => a + (promedio[otra.clave]?.kgDia || 0), 0);
+        kgAlmacen = sumaProm > 0 && prom
+          ? kgAlmacenTotal * (prom.kgDia / sumaProm)
+          : kgAlmacenTotal / porLubricante[ap.lubricante].length;
+      }
+      const kgSistemas = existencias ? existencias[ap.clave] : null;
+      const kgStock = (kgAlmacen === null && kgSistemas === null) ? null : (kgAlmacen || 0) + (kgSistemas || 0);
+      const dias = (kgStock !== null && prom && prom.kgDia > 0) ? kgStock / prom.kgDia : null;
+      const color = dias === null ? 'gris' : dias < 7 ? 'rojo' : dias <= 14 ? 'amarillo' : 'verde';
+      const detalleStock = kgStock === null ? 'stock sin registrar'
+        : `Stock: ${fmt1(kgStock)} kg` +
+          (kgSistemas !== null ? ` · sistemas ${fmt1(kgSistemas)} kg` : '') +
+          (kgAlmacenTotal !== null ? ` · almacén ${tambos} tambo(s) ≈ ${fmt1(kgAlmacenTotal)} kg${compartido ? ' (compartido)' : ''}` : '') +
+          (fechaStock ? ` · al ${fechaStock}` : '');
+      return `<tr>
+        <td><strong>${esc(NOMBRE_LUBRICANTE[ap.lubricante] || ap.lubricante)}</strong></td>
+        <td>${ap.nombre}<div class="muted small">${esc(detalleStock)}</div></td>
+        <td>${prom ? `<strong>${fmt1(prom.kgDia)} kg/día</strong><div class="muted small">(${prom.dias} día${prom.dias === 1 ? '' : 's'} con reporte)</div>` : '<span class="muted">sin datos</span>'}</td>
+        <td>${dias === null ? '—' : `<span class="estado-circulo ${color}"></span> <strong class="dias-cubiertos ${color}">${fmt1(dias)} días</strong>`}</td>
+      </tr>`;
+    }).join('');
+    el.innerHTML = `<table class="tabla-consumos tabla-stock"><thead><tr><th>Lubricante</th><th>Aplicación</th><th>Promedio semanal</th><th>Días cubiertos</th></tr></thead><tbody>${filas}</tbody></table>`;
+  } catch (e) {
+    el.innerHTML = `<p class="muted small">No se pudo cargar la tabla de stock (${esc(e.message || e)}).</p>`;
+  }
+}
+$('tk-ingenio').addEventListener('change', () => { aplicarLubricantesStock(); loadTablaStock(); });
+$('tk-lub-ch').addEventListener('change', loadTablaStock);
+$('tk-lub-co').addEventListener('change', loadTablaStock);
 async function loadConsumos() {
+  loadTablaStock();
   if (testMode) {
     // Local only: tank logs + stock movements from the outbox.
     const tanks = (await localRows('tank_logs')).map((i) => i.payload).sort((a, b) => String(b.log_date).localeCompare(String(a.log_date))).slice(0, 20);
@@ -1645,11 +2091,13 @@ async function loadConsumos() {
     return;
   }
   try {
-    const { data } = await sb.from('tank_logs').select('log_date,circuit,lubricant,consumption_kg,consumption_24h_kg').order('log_date', { ascending: false }).limit(20);
+    const { data: dataCruda } = await sb.from('tank_logs').select('log_date,circuit,lubricant,consumption_kg,consumption_24h_kg,ingenio_id').order('log_date', { ascending: false }).limit(100);
+    const data = filtrarPorIngenio(dataCruda, null, (t) => t.ingenio_id).slice(0, 20);
     $('tk-historial').innerHTML = data && data.length
       ? data.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${t.consumption_kg ?? '—'} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
       : 'Sin registros de consumo aún.';
-    const { data: stock } = await sb.from('stock_items').select('lubricant,drums_on_hand');
+    const { data: stockCrudo } = await sb.from('stock_items').select('lubricant,drums_on_hand,ingenio_id');
+    const stock = filtrarPorIngenio(stockCrudo, null, (x) => x.ingenio_id);
     const txt = stock && stock.length ? stock.map((s) => `${esc(s.lubricant)}: ${s.drums_on_hand} tambos`).join(' · ') : 'Stock sin registrar en Supabase aún.';
     $('tk-stock-ch').textContent = txt; $('tk-stock-co').textContent = txt;
   } catch (e) { $('tk-historial').textContent = 'No se pudo cargar: ' + (e.message || e); }
@@ -1681,9 +2129,17 @@ async function loadReporte() {
   try {
     const ing = $('rep-ingenio').value;
     const zafra = $('rep-zafra').value || ZAFRA;
-    const { data: caps } = await sb.from('captures').select('id,capture_date,technician_name,consumption_day_kg').eq('zafra', zafra).limit(1000);
-    const { data: tanks } = await sb.from('tank_logs').select('circuit,consumption_kg').eq('zafra', zafra).limit(1000);
-    const { data: anoms } = await sb.from('anomalies').select('id,status').eq('zafra', zafra).limit(1000);
+    const ingId = ingenioIdByKey(ing);
+    let qCaps = sb.from('captures').select('id,capture_date,technician_name,consumption_day_kg,ingenio_id').eq('zafra', zafra).limit(1000);
+    let qTanks = sb.from('tank_logs').select('circuit,consumption_kg,ingenio_id').eq('zafra', zafra).limit(1000);
+    let qAnoms = sb.from('anomalies').select('id,status,ingenio_id').eq('zafra', zafra).limit(1000);
+    if (ingId) { qCaps = qCaps.eq('ingenio_id', ingId); qTanks = qTanks.eq('ingenio_id', ingId); qAnoms = qAnoms.eq('ingenio_id', ingId); }
+    const { data: capsCrudas } = await qCaps;
+    const { data: tanksCrudos } = await qTanks;
+    const { data: anomsCrudas } = await qAnoms;
+    const caps = filtrarPorIngenio(capsCrudas, null, (c) => c.ingenio_id);
+    const tanks = filtrarPorIngenio(tanksCrudos, null, (t) => t.ingenio_id);
+    const anoms = filtrarPorIngenio(anomsCrudas, null, (a) => a.ingenio_id);
     const sum = (rows, key) => (rows || []).reduce((a, r) => a + (Number(r[key]) || 0), 0);
     out.innerHTML = `<table>
       <tr><th>Ingenio</th><td>${esc(ing || 'Todos')}</td></tr>
@@ -1893,24 +2349,36 @@ window.addEventListener('online', () => syncRoutePoints());
 setTimeout(resumeRoute, 3000);
 
 
-/* Registros del checador: solo administradores (Kevin/Federico).
-   La base de datos también lo impone por RLS; aquí se ocultan las
-   tarjetas y ni siquiera se consultan los registros. */
+/* Registros del checador (v30): cada usuario ve SOLO los suyos
+   (entradas, salidas y recorrido); nivel 3 ve los de todos. Nunca
+   los de otro usuario. RLS lo impone en BD (propio o admin).
+   Reportes físicos sigue solo nivel 3. */
 function esAdminChecador() {
+  if (typeof esNivel3 === 'function') return esNivel3();
   if (currentProfile && currentProfile.role === 'admin') return true;
   const pre = (typeof usuarioPrecargadoDe === 'function' && currentUser) ? usuarioPrecargadoDe(currentUser) : null;
   return !!(pre && pre.rol === 'admin');
 }
 function aplicarVisibilidadChecador() {
   const admin = esAdminChecador();
-  for (const id of ['chk-card-recorrido', 'chk-card-hoy', 'chk-card-historial', 'nav-reportes-fisicos']) {
-    const el = $(id); if (el) el.classList.toggle('hidden', !admin);
+  for (const id of ['chk-card-recorrido', 'chk-card-hoy', 'chk-card-historial']) {
+    const el = $(id); if (el) el.classList.remove('hidden');
   }
+  const rf = $('nav-reportes-fisicos');
+  if (rf) rf.classList.toggle('hidden', !admin || testMode);
+  const nh = $('nav-hoy');
+  if (nh) nh.classList.toggle('hidden', !admin || testMode);
+  const nc = $('nav-compendio');
+  if (nc) nc.classList.toggle('hidden', !admin || testMode);
   return admin;
+}
+function esPropioChecador(r) {
+  if (esAdminChecador() || testMode) return true;
+  return !!(currentUser && r.user_id === currentUser.id);
 }
 
 async function loadRouteToday() {
-  if (!aplicarVisibilidadChecador()) return;
+  aplicarVisibilidadChecador();
   const el = $('chk-recorrido');
   if (!el) return;
   routeDrainNative();
@@ -1923,7 +2391,7 @@ async function loadRouteToday() {
       const [y, m, d] = today.split('-').map(Number);
       const desde = new Date(Date.UTC(y, m - 1, d, 6, 0, 0)).toISOString(); // 00:00 America/Mexico_City (UTC-6)
       const { data, error } = await sb.from('route_points')
-        .select('tecnico,session_id,latitude,longitude,accuracy_m,speed_mps,recorded_at')
+        .select('user_id,tecnico,session_id,latitude,longitude,accuracy_m,speed_mps,recorded_at')
         .gte('recorded_at', desde).order('recorded_at', { ascending: true }).limit(10000);
       if (error) throw error;
       rows = data || [];
@@ -1938,6 +2406,7 @@ async function loadRouteToday() {
     const k = `${p.session_id}|${p.recorded_at}|${p.latitude}|${p.longitude}`;
     if (!vistos.has(k)) { rows.push({ ...p, _pending: true }); vistos.add(k); }
   }
+  rows = rows.filter(esPropioChecador);
   rows.sort((a, b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at));
   if (!rows.length) {
     el.innerHTML = tablaFalta
@@ -1998,7 +2467,7 @@ async function fetchAllCheckins() {
 let rfCache = [];
 async function loadReportesFisicos() {
   const el = $('rf-lista'); if (!el) return;
-  if (!aplicarVisibilidadChecador()) { el.textContent = 'Solo administradores.'; return; }
+  if (!aplicarVisibilidadChecador() || testMode) { el.textContent = 'Solo administradores (nivel 3).'; return; }
   el.textContent = 'Cargando reportes físicos…';
   try {
     const { data, error } = await sb.from('report_reviews')
@@ -2042,19 +2511,19 @@ async function rfPintar() {
 document.addEventListener('input', (e) => { if (e.target && e.target.id === 'rf-buscar') rfPintar(); });
 
 async function loadChecador() {
-  if (!aplicarVisibilidadChecador()) return;
+  aplicarVisibilidadChecador();
   try {
     // In test mode there is no Supabase read at all — the outbox is the whole history.
     const rows = testMode ? [] : await fetchAllCheckins();
     // Merge pending (not yet synced) check-ins so the daily list is honest offline.
     const pending = (await outboxAll()).filter((i) => i.table === 'checkins').map((i) => ({ ...i.payload, _pending: true }));
-    const all = [...pending, ...rows];
+    const all = [...pending, ...rows].filter(esPropioChecador);
     const today = todayMX();
     const isToday = (r) => new Date(r.recorded_at).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === today;
     const renderDay = (list) => list.length ? list.map((r) => {
       const tech = (r.note || '').split(' · ')[0] || r.user_id;
       return `<div class="list-item"><strong>${esc(tech)}</strong> · ${r.type === 'entrada' ? 'Entrada' : 'Salida'} · ${new Date(r.recorded_at).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City' })}<div class="muted small">${esc((r.note || '').split(' · ').slice(1).join(' · ') || `${r.latitude}, ${r.longitude}`)} · ±${r.accuracy_m ? Math.round(r.accuracy_m) : '—'} m${r._pending ? ' · <span class="badge warn">pendiente de subir</span>' : ''}</div></div>`;
-    }).join('') : 'Nadie ha checado hoy aún.';
+    }).join('') : (esAdminChecador() ? 'Nadie ha checado hoy aún.' : 'Aún no checas hoy.');
     $('chk-hoy').innerHTML = renderDay(all.filter(isToday));
     $('chk-historial').innerHTML = `<p class="muted">Total de chequeos en la zafra: <strong>${all.length}</strong></p>` + renderDay(all.slice(0, 200));
     await loadRouteToday();
@@ -2085,7 +2554,7 @@ $('export-btn').addEventListener('click', async () => {
   }
   try {
     const { data: caps } = await sb.from('captures').select('*').limit(1000);
-    downloadCSV(`laapsa-registros-${todayMX()}.csv`, caps || []);
+    downloadCSV(`laapsa-registros-${todayMX()}.csv`, filtrarPorIngenio(caps, null, (c) => c.ingenio_id));
   } catch (e) { showErr('Exportar falló: ' + (e.message || e) + '. Revisa la conexión y que el esquema esté aplicado.'); }
 });
 $('flush-btn').addEventListener('click', subirAhora);

@@ -5,7 +5,9 @@ html,body{margin:0;padding:0}
 body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
 .topbar{background:var(--blue);color:#fff;border-bottom:4px solid var(--yellow)}
 .topbar-inner{max-width:960px;margin:0 auto;padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-.logo{height:44px;width:auto;background:#fff;border-radius:6px;padding:2px 6px}
+.logo{height:44px;width:auto;max-width:190px;object-fit:contain;background:#000;border-radius:6px;padding:4px 8px}
+.login-logo{background:#000;border-radius:8px;padding:12px 10px;margin:0 0 16px;text-align:center}
+.login-logo img{width:100%;max-width:420px;height:auto;object-fit:contain;display:block;margin:0 auto}
 .topbar h1{font-size:20px;margin:0;letter-spacing:.5px;line-height:1.1}
 .topbar .sub{font-size:13px;opacity:.92}
 .pill{margin-left:auto;background:var(--yellow);color:#17222e;font-weight:700;font-size:12px;padding:4px 10px;border-radius:999px}
@@ -69,6 +71,11 @@ footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
 .cg-cuerpo p{margin:8px 0}
 .cg-botones{display:flex;flex-direction:column;gap:4px;margin-top:14px}
 .cg-botones .btn{width:100%;margin:4px 0 0;padding:14px;font-size:17px}
+/* Alerta de parámetro por aplicación en Consumo del día (Kevin 20/12/2026) */
+.cg-parametro{border-radius:8px;padding:10px 12px;margin:8px 0;font-size:16px;font-weight:700;line-height:1.35}
+.cg-parametro.arriba{background:#fde8e8;color:#8f1d1d;border:2px solid var(--bad)}
+.cg-parametro.dentro{background:#e6f4ea;color:#14532d;border:2px solid var(--ok)}
+.cg-parametro.sin-parametro{background:#eef2f6;color:var(--muted);border:1px solid var(--line);font-weight:600}
 
 /* Registro del día: faltante en rojo, revisado por Kara en verde */
 .campo-falta{border:2px solid var(--bad)!important;background:#fdecea!important}
@@ -165,3 +172,32 @@ footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
   .for021-footer{left:.45in;right:.45in;bottom:.28in;font-size:10.5pt}.for021-klantenn{width:1.7in}
   .for021-check-table th{font-size:9.5pt;height:.48in}.for021-check-table td{height:.2in}
 }
+
+/* Semáforo de chequeo de técnicos (pestaña Hoy, solo nivel 3) */
+.leyenda-estados{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 10px;font-size:13px;color:var(--muted,#5a6b7a)}
+.leyenda-estados>span{display:inline-flex;align-items:center;gap:6px}
+.estado-circulo{display:inline-block;width:14px;height:14px;border-radius:50%;flex:0 0 auto;border:1px solid rgba(0,0,0,.18);vertical-align:-2px}
+.estado-circulo.verde{background:#1a9e4b}
+.estado-circulo.amarillo{background:#f2c200}
+.estado-circulo.azul{background:#1f6fd6}
+.estado-circulo.rojo{background:#d92d20}
+.estado-circulo.gris{background:#b6bfc9}
+.tecnico-hoy{display:flex;align-items:flex-start;gap:10px}
+.tecnico-hoy .estado-circulo{margin-top:3px}
+
+.tabla-consumos{width:100%;border-collapse:collapse;font-size:.95em}
+.tabla-consumos th,.tabla-consumos td{padding:7px 6px;border-bottom:1px solid #e3e8ef;text-align:left;vertical-align:top}
+.tabla-consumos th{background:#0b4f8a;color:#fff;font-size:.85em}
+.tabla-consumos td:nth-child(2),.tabla-consumos td:nth-child(3),.tabla-consumos td:nth-child(4),.tabla-consumos th:nth-child(2),.tabla-consumos th:nth-child(3),.tabla-consumos th:nth-child(4){text-align:right;white-space:nowrap}
+.tabla-consumos tfoot td{font-weight:600;border-top:2px solid #0b4f8a}
+.tabla-consumos .estado-circulo{display:inline-block;vertical-align:middle}
+.tabla-stock td:nth-child(2),.tabla-stock th:nth-child(2){text-align:left}
+.dias-cubiertos.rojo{color:#d92d20}.dias-cubiertos.amarillo{color:#9a7b00}.dias-cubiertos.verde{color:#1a9e4b}
+.tabla-anomalias td:nth-child(2),.tabla-anomalias th:nth-child(2){text-align:left;white-space:normal}
+.tabla-anomalias td:nth-child(3),.tabla-anomalias th:nth-child(3){text-align:right;white-space:nowrap}
+.cg-encabezado{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.cg-encabezado h2{margin:0}
+.cg-switch{display:flex;gap:12px;align-items:flex-start;background:#eef3f8;border:1px solid #cfdce8;border-radius:12px;padding:12px;margin:12px 0;cursor:pointer}
+.cg-switch input{width:26px;height:26px;flex:0 0 auto;margin-top:2px}
+.cg-fila{border:1px solid #e3e8ef;border-radius:12px;padding:10px 12px;margin:10px 0}
+.cg-fila-titulo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}

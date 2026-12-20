@@ -9,13 +9,12 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=22">
+<link rel="stylesheet" href="styles.css?v=32">
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <!-- Replace icons/icon-*.png with the official LAAPSA logo (see README.md). -->
-    <img class="logo" src="icons/icon-192.png" alt="LAAPSA" onerror="this.style.display='none'">
+    <img class="logo" src="logo-laapsa.jpg" alt="LAAPSA — High-Performance Lubricants Always" onerror="this.style.display='none'">
     <div>
       <h1>SERVICIO TÉCNICO</h1>
       <div class="sub">Acompañamiento de lubricación en zafra</div>
@@ -28,6 +27,7 @@
 <!-- Login view -->
 <div id="login-view">
   <div class="login-card">
+    <div class="login-logo"><img src="logo-laapsa.jpg" alt="LAAPSA — High-Performance Lubricants Always"></div>
     <h2 id="login-titulo" style="color:#003E7E;margin-top:0">Crea tu contraseña</h2>
     <p id="login-ayuda" class="muted">Elige tu nombre. La primera vez creas tu contraseña; después solo la ingresas. La app recuerda quién eres en este teléfono.</p>
     <form id="login-form">
@@ -44,13 +44,13 @@
     <button id="login-toggle" class="btn btn-ghost" type="button" style="width:100%">Ya tengo contraseña (ya entré antes)</button>
     <button id="bio-entrar" class="btn btn-yellow hidden" type="button" style="width:100%">Desbloquear con huella / rostro</button>
     <p id="login-error" class="notice error hidden"></p>
-    <p class="muted small">¿Olvidaste tu contraseña? Pídele a Kevin o a Federico que la restablezcan. Las contraseñas no se pueden ver, quedan cifradas.</p>
+    <p class="muted small">¿Olvidaste tu contraseña? Pídele a Kevin o a Federico que te la digan o te la cambien.</p>
     <hr>
     <button id="test-mode-btn" class="btn btn-ghost" type="button" style="width:100%">Probar sin cuenta (modo prueba)</button>
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-19 · v28</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v32</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -59,17 +59,18 @@
 <div id="app-view" class="hidden">
   <nav class="nav" aria-label="Secciones">
     <div class="nav-inner" id="nav">
-      <button data-view="hoy" class="active" type="button">Hoy</button>
+      <button data-view="checador" class="active" type="button">Checador</button>
+      <button id="nav-hoy" data-view="hoy" class="hidden" type="button">Hoy</button>
       <button data-view="registrar" type="button">Preregistro</button>
       <button data-view="registro-dia" type="button">Registro del día</button>
-      <button data-view="historial" type="button">Historial</button>
       <button data-view="anomalias" type="button">Anomalías</button>
+      <button data-view="consumo-guiado" type="button">Consumo del día</button>
       <button data-view="consumos" type="button">Consumos y stock</button>
-      <button data-view="consumo-guiado" type="button">Consumo guiado</button>
-      <button data-view="reporte" type="button">Reporte</button>
+      <button data-view="historial" type="button">Historial</button>
       <button id="nav-reportes-fisicos" data-view="reportes-fisicos" class="hidden" type="button">Reportes físicos</button>
-      <button data-view="checador" type="button">Checador</button>
-      <button id="nav-admin" data-view="admin" class="hidden" type="button">Usuarios</button>
+      <button data-view="reporte" type="button">Reporte semanal</button>
+      <button id="nav-compendio" data-view="compendio" class="hidden" type="button">Compendio</button>
+      <button id="nav-admin" data-view="admin" class="hidden" type="button">Usuarios<span id="nav-admin-badge" class="hidden"></span></button>
       <button id="logout-btn" type="button" style="margin-left:auto">Salir</button>
     </div>
   </nav>
@@ -86,12 +87,27 @@
     <div id="app-error" class="notice error hidden"></div>
 
     <section id="view-hoy" class="view active">
+      <div class="card"><h2>Técnicos hoy</h2>
+        <div class="leyenda-estados">
+          <span><span class="estado-circulo verde"></span>Ya checó entrada</span>
+          <span><span class="estado-circulo amarillo"></span>Aún no checa hoy</span>
+          <span><span class="estado-circulo azul"></span>Ya checó salida</span>
+          <span><span class="estado-circulo rojo"></span>Sin entrada en 2 días o más</span>
+        </div>
+        <div id="hoy-tecnicos">Cargando…</div>
+      </div>
+      <div class="card"><h2>Consumos del día por ingenio · <span id="hoy-consumos-fecha"></span></h2>
+        <p class="muted small">Monitor del día: solo consumos reportados hoy; mañana amanece en «sin reporte hoy».</p>
+        <div id="hoy-consumos">Cargando…</div>
+      </div>
+      <div class="card"><h2>Anomalías abiertas · <span id="hoy-anomalias-conteo"></span></h2>
+        <div id="hoy-anomalias">Cargando…</div>
+      </div>
       <div class="card"><h2>Hoy</h2>
         <p class="muted">Fecha: <strong id="hoy-fecha"></strong> · Zafra 2025–2026</p>
         <div id="hoy-resumen">Cargando…</div>
       </div>
       <div class="card"><h2>Ingenios con registro hoy</h2><div id="hoy-ingenios">—</div></div>
-      <div class="card"><h2>Anomalías abiertas</h2><div id="hoy-anomalias">—</div></div>
     </section>
 
     <section id="view-registrar" class="view">
@@ -236,9 +252,12 @@
           <h3 id="rd-sec-consumo">Consumo</h3>
           <label for="rd-consumo-coronas">Consumo del día coronas (kg)</label>
           <input id="rd-consumo-coronas" type="number" inputmode="decimal" step="any" min="0" placeholder="Kg de coronas del reporte (no la medida en cm)">
-          <label for="rd-consumo-calc">Consumo calculado total (kg/día, de Consumo guiado)</label>
+          <label for="rd-consumo-transmisiones">Consumo transmisiones abiertas (kg, opcional — solo Ameca)</label>
+          <input id="rd-consumo-transmisiones" type="number" inputmode="decimal" step="any" min="0" placeholder="Solo si el reporte trae transmisión (ej. Ameca); vacío no bloquea">
+          <label for="rd-consumo-calc">Consumo calculado total (kg/día, de Consumo del día)</label>
           <input id="rd-consumo-calc" type="number" inputmode="decimal" step="any" min="0" required placeholder="Se calcula con tus lecturas guiadas; verifícalo">
-          <p class="muted small">Si aún no mediste en Consumo guiado, escribe el consumo del día en kg. Sin este dato no se puede guardar.</p>
+          <p class="muted small">Si aún no mediste en Consumo del día, escribe el consumo del día en kg. Sin este dato no se puede guardar.</p>
+          <div id="rd-cotejo-consumo" class="notice info hidden" style="margin-top:10px"></div>
 
           <h3 id="rd-sec-checklist">Checklist página 2 — SI/NO por molino y posición</h3>
           <p class="muted small">Como en la página 2 del formato: en cada chumacera marca SI o NO en cada punto. Kara lo prellena desde tu foto (en verde); lo que falte queda en rojo y no se puede guardar incompleto.</p>
@@ -312,6 +331,7 @@
       <div class="card"><h2>Registro de hallazgos</h2>
         <div class="grid2">
           <div><label for="an-filtro-ingenio">Ingenio</label><select id="an-filtro-ingenio"></select></div>
+          <div><label for="an-filtro-estado">Estado</label><select id="an-filtro-estado"><option value="">Todas las anomalías</option><option value="abierta">Abiertas</option><option value="cerrada">Cerradas</option></select></div>
           <div><label for="an-buscar">Buscar</label><input id="an-buscar" type="search" placeholder="Hallazgo, responsable…"></div>
         </div>
         <div id="anomalias-list" style="margin-top:12px">—</div>
@@ -322,6 +342,10 @@
       <div class="card"><h2>Consumos y stock</h2>
         <p class="muted">Consumo por vacío (FOR-023 / INS-021): kg = π × r² × Δvacío × densidad. Farval r = 23 cm · Tambo r = 28.8 cm. Extrapolado 24 h = (kg / horas) × 24.</p>
         <label for="tk-ingenio">Ingenio</label><select id="tk-ingenio" required></select>
+      </div>
+      <div class="card"><h2>Stock y días cubiertos · <span id="tk-stock-ingenio"></span></h2>
+        <div id="tk-tabla-stock">Cargando…</div>
+        <p class="muted small">Promedio semanal: consumo diario promedio de los últimos 7 días. Días cubiertos: stock en kg ÷ promedio semanal.</p>
       </div>
       <div class="card" id="tk-chumaceras">
         <h2>Chumaceras · Tanque Farval</h2>
@@ -369,27 +393,72 @@
     </section>
 
     <section id="view-consumo-guiado" class="view">
-      <div class="card"><h2>Consumo guiado</h2>
-        <p class="muted">Tú solo mide y contesta en simple. La app hace las cuentas.</p>
+      <div class="card">
+        <div class="cg-encabezado">
+          <h2>Consumo del día</h2>
+          <button id="cg-cambiar-forma" class="btn btn-yellow" type="button">Cambiar forma de medir</button>
+        </div>
+        <p class="muted">Escribe las medidas tal como las ves, sin hacer cuentas. La app saca el consumo en kg.</p>
         <label for="cg-ingenio">Ingenio</label><select id="cg-ingenio" required></select>
-        <label for="cg-sistema">¿Qué vas a medir?</label>
-        <select id="cg-sistema">
-          <option value="chumaceras-trasvase">Chumaceras · Tambor de trasvase</option>
-          <option value="farval-1">Chumaceras · Farval 1</option>
-          <option value="farval-2">Chumaceras · Farval 2</option>
-          <option value="coronas">Coronas · Tambor</option>
-        </select>
-        <label for="cg-lubricante">Lubricante</label>
-        <select id="cg-lubricante">
-          <option value="46K">46K</option>
-          <option value="Viscopren">Viscopren NTX</option>
-          <option value="BR25000">BR25000</option>
-        </select>
+        <div class="grid2">
+          <div id="cg-lub-chumaceras-wrap"><label for="cg-lub-chumaceras">Lubricante chumaceras</label>
+            <select id="cg-lub-chumaceras"><option value="46K">46K</option><option value="Viscopren">Viscopren NTX</option><option value="BR25000">BR25000</option></select></div>
+          <div id="cg-lub-coronas-wrap"><label for="cg-lub-coronas">Lubricante coronas</label>
+            <select id="cg-lub-coronas"><option value="46K">46K</option><option value="Viscopren">Viscopren NTX</option><option value="BR25000">BR25000</option></select></div>
+          <div id="cg-lub-transmisiones-wrap" class="hidden"><label for="cg-lub-transmisiones">Lubricante transmisiones abiertas</label>
+            <select id="cg-lub-transmisiones"><option value="46K">46K</option><option value="Viscopren">Viscopren NTX</option><option value="BR25000">BR25000</option></select></div>
+        </div>
+        <p class="muted small">El lubricante de cada aplicación se pone solo según el ingenio. Cámbialo solo si hoy usan otro.</p>
+        <label class="cg-switch" for="cg-con-ayer">
+          <input id="cg-con-ayer" type="checkbox">
+          <span><strong>¿Colocar medidas de ayer?</strong><br>
+          <span class="muted small">Actívalo el lunes, como el domingo no se va al ingenio: escribes la última medida (la del sábado) junto a la de hoy. Si no lo activas, se calcula contra la última medida guardada.</span></span>
+        </label>
+        <div id="cg-fecha-anterior-wrap" class="hidden">
+          <label for="cg-fecha-anterior">Fecha de la medida anterior</label>
+          <input id="cg-fecha-anterior" type="date">
+        </div>
         <div id="cg-pref-resumen" class="notice info">Cargando tu forma de medir…</div>
-        <button id="cg-iniciar" class="btn btn-primary" type="button" style="width:100%">Medir consumo paso a paso</button>
-        <button id="cg-cambiar-pref" class="btn btn-ghost" type="button">Cambiar mi forma de medir</button>
+
+        <div id="cg-fila-trasvase" class="cg-fila">
+          <div class="cg-fila-titulo"><strong>Tambo de trasvase</strong> <span id="cg-pref-trasvase" class="badge warn">toca el campo y te pregunto cómo mides</span></div>
+          <div class="grid2">
+            <div class="cg-ayer hidden"><label for="cg-ayer-trasvase">Medida de ayer</label><input id="cg-ayer-trasvase" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
+            <div><label for="cg-hoy-trasvase">Medida de hoy</label><input id="cg-hoy-trasvase" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
+          </div>
+        </div>
+        <div id="cg-fila-coronas" class="cg-fila">
+          <div class="cg-fila-titulo"><strong>Tambo de coronas</strong> <span id="cg-pref-coronas" class="badge warn">toca el campo y te pregunto cómo mides</span></div>
+          <div class="grid2">
+            <div class="cg-ayer hidden"><label for="cg-ayer-coronas">Medida de ayer</label><input id="cg-ayer-coronas" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
+            <div><label for="cg-hoy-coronas">Medida de hoy</label><input id="cg-hoy-coronas" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
+          </div>
+        </div>
+        <div id="cg-fila-farval1" class="cg-fila">
+          <div class="cg-fila-titulo"><strong>Tanque Farval 1</strong> <span id="cg-pref-farval1" class="badge warn">toca el campo y te pregunto cómo mides</span></div>
+          <div class="grid2">
+            <div class="cg-ayer hidden"><label for="cg-ayer-farval1">Medida de ayer</label><input id="cg-ayer-farval1" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
+            <div><label for="cg-hoy-farval1">Medida de hoy</label><input id="cg-hoy-farval1" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
+          </div>
+        </div>
+        <div id="cg-fila-farval2" class="cg-fila">
+          <div class="cg-fila-titulo"><strong>Tanque Farval 2</strong> <span id="cg-pref-farval2" class="badge warn">toca el campo y te pregunto cómo mides</span></div>
+          <div class="grid2">
+            <div class="cg-ayer hidden"><label for="cg-ayer-farval2">Medida de ayer</label><input id="cg-ayer-farval2" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
+            <div><label for="cg-hoy-farval2">Medida de hoy</label><input id="cg-hoy-farval2" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
+          </div>
+        </div>
+        <div id="cg-fila-transmisiones" class="hidden" class="cg-fila">
+          <div class="cg-fila-titulo"><strong>Tambo de transmisiones abiertas</strong> <span id="cg-pref-transmisiones" class="badge warn">toca el campo y te pregunto cómo mides</span></div>
+          <div class="grid2">
+            <div class="cg-ayer hidden"><label for="cg-ayer-transmisiones">Medida de ayer</label><input id="cg-ayer-transmisiones" type="number" step="any" min="0" inputmode="decimal" placeholder="Ayer"></div>
+            <div><label for="cg-hoy-transmisiones">Medida de hoy</label><input id="cg-hoy-transmisiones" type="number" step="any" min="0" inputmode="decimal" placeholder="Hoy"></div>
+          </div>
+        </div>
+        <div id="cg-resultado" style="margin-top:12px"></div>
+        <button id="cg-calcular" class="btn btn-primary" type="button" style="width:100%;padding:16px;font-size:18px;margin-top:12px">Calcular consumos del día</button>
       </div>
-      <div class="card"><h2>Últimas lecturas guiadas</h2><div id="cg-historial">—</div></div>
+      <div class="card"><h2>Últimas lecturas de consumo</h2><div id="cg-historial">—</div></div>
     </section>
 
 
@@ -403,12 +472,25 @@
     </section>
 
     <section id="view-reporte" class="view">
-      <div class="card"><h2>Reporte por ingenio y zafra</h2>
+      <div class="card"><h2>Reporte semanal por ingenio</h2>
+        <p class="muted">Descarga los tres formatos tal cual, con el mismo membrete y orden, llenos con los datos de la app. Se pueden descargar cualquier día; el lunes toca enviarlos a cada ingenio con la semana que cerró el sábado.</p>
         <div class="grid2">
           <div><label for="rep-ingenio">Ingenio</label><select id="rep-ingenio"></select></div>
+          <div><label for="rep-semana">Semana (cualquier día de la semana)</label><input id="rep-semana" type="date"></div>
+        </div>
+        <p id="rep-semana-nota" class="muted small"></p>
+        <div style="display:grid;gap:10px;margin-top:10px">
+          <button id="rep-btn-023" class="btn btn-primary" type="button" style="font-size:1.05rem;padding:16px">Descargar FOR-023 · Temperaturas y rendimiento</button>
+          <button id="rep-btn-025" class="btn btn-primary" type="button" style="font-size:1.05rem;padding:16px">Descargar FOR-025 · Reporte general de zafra</button>
+          <button id="rep-btn-024" class="btn btn-primary" type="button" style="font-size:1.05rem;padding:16px">Descargar FOR-024 · Bitácora de hallazgos</button>
+        </div>
+        <p id="rep-estado" class="muted small" style="margin-top:10px"></p>
+      </div>
+      <div class="card"><h2>Resumen rápido</h2>
+        <div class="grid2">
           <div><label for="rep-zafra">Zafra</label><input id="rep-zafra" value="2025-2026"></div>
         </div>
-        <button id="rep-build" class="btn btn-primary" type="button">Generar reporte</button>
+        <button id="rep-build" class="btn btn-ghost" type="button">Generar resumen</button>
         <button class="btn btn-ghost" type="button" onclick="window.print()">Imprimir</button>
         <div id="rep-out" style="margin-top:12px">—</div>
       </div>
@@ -416,7 +498,7 @@
 
     <section id="view-checador" class="view">
       <div class="card"><h2>Checador</h2>
-        <p class="muted">Al pulsar se guarda el punto GPS de ese momento (hora, lugar, precisión) y, entre la entrada y la salida, se registra el <strong>recorrido GPS</strong> del técnico. Con la app instalada (APK) el recorrido sigue registrándose aunque se apague la pantalla; en navegador/PWA solo mientras la app esté abierta. Los chequeos <strong>no se pueden editar ni borrar</strong> en la app ni en la base de datos. Los registros del checador (entradas, salidas y recorridos) <strong>solo los pueden ver los administradores</strong>.</p>
+        <p class="muted">Al pulsar se guarda el punto GPS de ese momento (hora, lugar, precisión) y, entre la entrada y la salida, se registra el <strong>recorrido GPS</strong> del técnico. Con la app instalada (APK) el recorrido sigue registrándose aunque se apague la pantalla; en navegador/PWA solo mientras la app esté abierta. Los chequeos <strong>no se pueden editar ni borrar</strong> en la app ni en la base de datos. Cada usuario ve <strong>solo sus propios registros</strong> del checador (entradas, salidas y recorrido), nunca los de otro; los administradores (nivel 3) ven los de todos.</p>
         <label for="chk-tecnico">Técnico que checa</label>
         <select id="chk-tecnico" required></select>
         <div>
@@ -430,12 +512,36 @@
       <div class="card" id="chk-card-hoy"><h2>Entradas y salidas de hoy</h2><div id="chk-hoy">—</div></div>
       <div class="card" id="chk-card-historial"><h2>Historial — toda la zafra</h2><div id="chk-historial">—</div></div>
     </section>
+        <section id="view-compendio" class="view">
+      <div class="card"><h2>Compendio — Semáforo semanal</h2>
+        <p class="muted">Solo nivel 3. Programa vs real por ingenio, como la hoja Compendio del semáforo: verde si el real a la fecha va en o bajo programa, amarillo hasta +10%, rojo arriba.</p>
+        <div class="grid2">
+          <div><label for="compendio-semana">Semana (cualquier día)</label><input id="compendio-semana" type="date"></div>
+          <div style="display:flex;gap:8px;align-items:end">
+            <button id="compendio-prev" class="btn btn-ghost" type="button">Semana anterior</button>
+            <button id="compendio-next" class="btn btn-ghost" type="button">Semana siguiente</button>
+          </div>
+        </div>
+        <p id="compendio-semana-nota" class="muted small"></p>
+      </div>
+      <div id="compendio-out">—</div>
+    </section>
+
     <section id="view-admin" class="view">
       <div class="card"><h2>Usuarios</h2>
-        <p class="muted">Solo administradores. Las contraseñas no se pueden ver: quedan cifradas en Supabase. Si un técnico la olvida, se restablece desde el panel y se le comparte una temporal.</p>
+        <p class="muted">Solo nivel 3 (administradores). Aquí apruebas solicitudes para ver otros ingenios, revocas autorizaciones y ves/cambias las contraseñas de los técnicos.</p>
         <div id="admin-usuarios">—</div>
       </div>
     </section>
+    <div id="permiso-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:60;display:flex;align-items:center;justify-content:center;padding:18px">
+      <div class="card" style="max-width:420px;width:100%">
+        <h2>Autorización necesaria</h2>
+        <p id="permiso-modal-texto"></p>
+        <p id="permiso-modal-msg" class="muted small"></p>
+        <button id="permiso-modal-pedir" class="btn btn-primary" type="button">Pedir autorización</button>
+        <button id="permiso-modal-cancelar" class="btn btn-ghost" type="button">Cancelar</button>
+      </div>
+    </div>
     <div id="bio-oferta" class="notice info hidden">
       <strong>¿Activar huella / rostro?</strong> Para desbloquear la app en este teléfono sin escribir tu contraseña.
       <div><button id="bio-activar" class="btn btn-primary" type="button">Activar huella / rostro</button>
@@ -450,11 +556,14 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=22"></script>
-<script src="app.js?v=22"></script>
-<script src="usuarios.js?v=22"></script>
-<script src="modulos.js?v=22"></script>
-<script src="preregistro.js?v=22"></script>
+<script src="config.js?v=32"></script>
+<script src="app.js?v=32"></script>
+<script src="usuarios.js?v=32"></script>
+<script src="permisos.js?v=32"></script>
+<script src="modulos.js?v=32"></script>
+<script src="preregistro.js?v=32"></script>
+<script src="reportes.js?v=32"></script>
+<script src="compendio.js?v=32"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la

@@ -1,18 +1,31 @@
-/* LAAPSA — módulos 2026-12-15: Consumo guiado + Fotos de reportes.
+/* LAAPSA — módulos: Consumo del día + Fotos de reportes.
  * Se carga después de app.js y reutiliza sus globales (sb, INGENIOS,
- * esc, $, uuid, todayMX, ingenioKey, ingenioIdByKey, compressImage,
- * testMode, currentUser, densities). Nunca bloquea por red: todo se
- * guarda primero en el teléfono (localStorage / IndexedDB). */
+ * esc, $, uuid, todayMX, ingenioKey, ingenioIdByKey, testMode,
+ * currentUser, densities). Nunca bloquea por red: todo se guarda
+ * primero en el teléfono (localStorage / IndexedDB). */
 'use strict';
 
-/* ================= Consumo guiado ================= */
-const CG_PREF_KEY = 'laapsa_medicion_pref_v1';
+/* ================= Consumo del día =================
+ * Formulario con todas las medidas juntas: tambo de trasvase, tambo
+ * de coronas, Farval 1, Farval 2 y, solo en Ameca, tambo de
+ * transmisiones abiertas. Cada medida recuerda POR USUARIO cómo la
+ * mide (vacío o nivel, cm o pulgadas): la primera vez que toca el
+ * campo se le pregunta con botones grandes. */
+const CG_PREF_KEY_V1 = 'laapsa_medicion_pref_v1'; /* global, versión anterior */
+const CG_PREF_KEY_V2 = 'laapsa_medicion_pref_v2'; /* por usuario y por medida */
 const CG_HIST_KEY = 'laapsa_consumo_guiado_v1';
+const CG_LECTURAS_KEY = 'laapsa_ultimas_medidas_v1';
+const CG_MEDIDAS = [
+  { id: 'trasvase', label: 'Tambo de trasvase', tipo: 'tambor', sistema: 'chumaceras', alturaCm: 76.2, legacy: 'chumaceras-trasvase' },
+  { id: 'coronas', label: 'Tambo de coronas', tipo: 'tambor', sistema: 'coronas', alturaCm: 76.2, legacy: 'coronas' },
+  { id: 'farval1', label: 'Tanque Farval 1', tipo: 'farval', sistema: 'chumaceras', alturaCm: 77, legacy: 'farval-1' },
+  { id: 'farval2', label: 'Tanque Farval 2', tipo: 'farval', sistema: 'chumaceras', alturaCm: 77, legacy: 'farval-2' },
+  { id: 'transmisiones', label: 'Tambo de transmisiones abiertas', tipo: 'tambor', sistema: 'transmisiones', alturaCm: 76.2, legacy: 'transmisiones', soloAmeca: true },
+];
 const CG_SISTEMAS = {
-  'chumaceras-trasvase': { label: 'Chumaceras · Tambor de trasvase', tipo: 'tambor', circuit: 'Chumaceras', tankKind: 'Tambo', alturaCm: 76.2, capacidadKg: 180 },
-  'farval-1': { label: 'Chumaceras · Farval 1', tipo: 'farval', circuit: 'Chumaceras', tankKind: 'Farval', alturaCm: 77, capacidadKg: null },
-  'farval-2': { label: 'Chumaceras · Farval 2', tipo: 'farval', circuit: 'Chumaceras', tankKind: 'Farval', alturaCm: 77, capacidadKg: null },
-  'coronas': { label: 'Coronas · Tambor', tipo: 'tambor', circuit: 'Coronas', tankKind: 'Tambo', alturaCm: 76.2, capacidadKg: 180 },
+  chumaceras: { label: 'Chumaceras', circuit: 'Chumaceras', tankKind: 'Farval', tipo: 'farval' },
+  coronas: { label: 'Coronas', circuit: 'Coronas', tankKind: 'Tambo', tipo: 'tambor' },
+  transmisiones: { label: 'Transmisiones abiertas', circuit: 'Transmisiones', tankKind: 'Tambo', tipo: 'tambor' },
 };
 /* Factores con 46K (densidad 0.9); se escalan por densidad del lubricante. */
 const CG_FACTOR_46K = { farval: 1.496, tambor: 2.345 };
@@ -23,49 +36,124 @@ function cgFactorKgCm(tipo, lubricante) {
   return CG_FACTOR_46K[tipo] * (den / 0.9);
 }
 function cgACm(valor, unidad) { return unidad === 'pulgadas' ? valor * 2.54 : valor; }
-/* Existencia en kg a partir de la medida cruda. */
-function cgExistenciaKg(sistema, lubricante, medida, unidad, modo) {
-  const cm = cgACm(medida, unidad);
-  const nivelCm = modo === 'vacio' ? Math.max(0, sistema.alturaCm - cm) : cm;
-  return nivelCm * cgFactorKgCm(sistema.tipo, lubricante);
+/* Consumo kg de una medida: baja el nivel = gasto. Vacío sube cuando
+ * baja el nivel, por eso el signo se invierte según el modo. */
+function cgConsumoMedidaKg(medida, lubricante, ayer, hoy) {
+  const nivelAyer = ayer.modo === 'vacio' ? -cgACm(ayer.valor, ayer.unidad) : cgACm(ayer.valor, ayer.unidad);
+  const nivelHoy = hoy.modo === 'vacio' ? -cgACm(hoy.valor, hoy.unidad) : cgACm(hoy.valor, hoy.unidad);
+  return (nivelAyer - nivelHoy) * cgFactorKgCm(medida.tipo, lubricante);
 }
-function cgCapacidadKg(sistema, lubricante) {
-  if (sistema.capacidadKg) return sistema.capacidadKg * ((CG_DENSIDADES[lubricante] || 0.9) / 0.9);
-  return sistema.alturaCm * cgFactorKgCm(sistema.tipo, lubricante);
+function cgEsAmeca(ingenio) { return /ameca/i.test(ingenio || ''); }
+/* Lubricante por sistema según el mapa fijo de Kevin (20/12/2026,
+ * LUBRICANTE_POR_INGENIO en app.js). null = LAAPSA no lubrica esa
+ * aplicación en ese ingenio: no se pide su medida. */
+function cgLubricantesMapa() {
+  const ingenio = ($('cg-ingenio') || {}).value || '';
+  return typeof lubricantesDeIngenio === 'function'
+    ? lubricantesDeIngenio(ingenio) : { chumaceras: '46K', coronas: '46K' };
 }
-function cgPref() {
-  try { return JSON.parse(localStorage.getItem(CG_PREF_KEY) || 'null'); } catch (e) { return null; }
+function cgLubricanteSistema(sistema) {
+  const sel = $('cg-lub-' + sistema);
+  return (sel && sel.value) || cgLubricantesMapa()[sistema] || '46K';
 }
-function cgHistorial() {
-  try { return JSON.parse(localStorage.getItem(CG_HIST_KEY) || '[]'); } catch (e) { return []; }
+/* Al elegir ingenio, cada selector se pone como dice el mapa; el
+ * técnico puede cambiarlo si un día usan otro (no se resetea al
+ * entrar a la pestaña, solo al cambiar de ingenio). */
+function cgAplicarLubricantes() {
+  const lubs = cgLubricantesMapa();
+  Object.keys(CG_SISTEMAS).forEach((sistema) => {
+    const wrap = $('cg-lub-' + sistema + '-wrap');
+    if (wrap) wrap.classList.toggle('hidden', !lubs[sistema]);
+    const sel = $('cg-lub-' + sistema);
+    if (sel && lubs[sistema]) sel.value = lubs[sistema];
+  });
 }
-function cgGuardarHistorial(rows) {
-  try { localStorage.setItem(CG_HIST_KEY, JSON.stringify(rows.slice(0, 500))); } catch (e) { /* lleno: no bloquear */ }
+function cgMedidasVisibles() {
+  const lubs = cgLubricantesMapa();
+  return CG_MEDIDAS.filter((m) => lubs[m.sistema]);
 }
-function cgUltima(ingenio, sistemaId) {
-  return cgHistorial().find((r) => r.ingenio === ingenio && r.sistema === sistemaId) || null;
+
+/* ---------- Preferencias por usuario y por medida ---------- */
+function cgUsuarioKey() {
+  if (typeof testMode !== 'undefined' && testMode) return 'prueba';
+  if (typeof currentUser !== 'undefined' && currentUser) return currentUser.id || currentUser.email || 'usuario';
+  try {
+    const id = typeof identidadGuardada === 'function' ? identidadGuardada() : null;
+    if (id && (id.correo || id.nombre)) return id.correo || id.nombre;
+  } catch (e) { /* sin identidad guardada */ }
+  return 'sin-sesion';
 }
-async function cgGuardarPref(pref) {
-  try { localStorage.setItem(CG_PREF_KEY, JSON.stringify(pref)); } catch (e) { /* no bloquear */ }
-  cgPintarPref();
-  /* Intentar guardar en el perfil de Supabase sin bloquear si falla
-   * (la columna measurement_prefs puede no existir todavía). */
+function cgPrefsTodas() {
+  try { return JSON.parse(localStorage.getItem(CG_PREF_KEY_V2) || '{}') || {}; } catch (e) { return {}; }
+}
+function cgPrefsUsuario() {
+  const todas = cgPrefsTodas();
+  let mias = todas[cgUsuarioKey()];
+  if (!mias) {
+    /* Migración: la preferencia global anterior vale para todas las
+     * medidas hasta que el usuario la cambie con el botón. */
+    try {
+      const vieja = JSON.parse(localStorage.getItem(CG_PREF_KEY_V1) || 'null');
+      if (vieja && vieja.modo && vieja.unidad) {
+        mias = {};
+        CG_MEDIDAS.forEach((m) => { mias[m.id] = { modo: vieja.modo, unidad: vieja.unidad }; });
+      }
+    } catch (e) { /* sin preferencia anterior */ }
+  }
+  return mias || {};
+}
+function cgPrefMedida(id) { return cgPrefsUsuario()[id] || null; }
+async function cgGuardarPrefMedida(id, pref) {
+  const todas = cgPrefsTodas();
+  const key = cgUsuarioKey();
+  todas[key] = Object.assign({}, todas[key] || cgPrefsUsuario(), { [id]: pref });
+  try { localStorage.setItem(CG_PREF_KEY_V2, JSON.stringify(todas)); } catch (e) { /* no bloquear */ }
+  cgPintarPrefs();
+  /* Copia en el perfil de Supabase sin bloquear si falla (la columna
+   * measurement_prefs puede no existir todavía). */
   try {
     if (typeof testMode !== 'undefined' && !testMode && currentUser && navigator.onLine) {
-      await sb.from('profiles').update({ measurement_prefs: pref }).eq('id', currentUser.id);
-      await sb.auth.updateUser({ data: { measurement_prefs: pref } });
+      const payload = { medidas: todas[key], fecha: new Date().toISOString() };
+      await sb.from('profiles').update({ measurement_prefs: payload }).eq('id', currentUser.id);
+      await sb.auth.updateUser({ data: { measurement_prefs: payload } });
     }
   } catch (e) { /* queda en el teléfono */ }
 }
-function cgPintarPref() {
-  const el = $('cg-pref-resumen'); if (!el) return;
-  const p = cgPref();
-  el.textContent = p
-    ? `Mides el ${p.modo === 'vacio' ? 'vacío' : 'nivel'} en ${p.unidad}. Si cambiaste tu forma de medir, toca "Cambiar mi forma de medir".`
-    : 'Primera vez: al iniciar te voy a preguntar cómo mides.';
+async function cgCargarPrefsPerfil() {
+  try {
+    if (typeof testMode !== 'undefined' && testMode) return;
+    if (!currentUser || !navigator.onLine) return;
+    if (Object.keys(cgPrefsUsuario()).length) return;
+    const { data } = await sb.from('profiles').select('measurement_prefs').eq('id', currentUser.id).maybeSingle();
+    const mp = data && data.measurement_prefs;
+    const medidas = mp && (mp.medidas || (mp.modo && mp.unidad
+      ? Object.fromEntries(CG_MEDIDAS.map((m) => [m.id, { modo: mp.modo, unidad: mp.unidad }])) : null));
+    if (medidas && Object.keys(medidas).length) {
+      const todas = cgPrefsTodas();
+      todas[cgUsuarioKey()] = medidas;
+      localStorage.setItem(CG_PREF_KEY_V2, JSON.stringify(todas));
+      cgPintarPrefs();
+    }
+  } catch (e) { /* sin red o sin columna: sigue local */ }
+}
+function cgTextoPref(pref) {
+  return pref ? `${pref.modo === 'vacio' ? 'vacío' : 'nivel'} · ${pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'}` : 'toca el campo y te pregunto cómo mides';
+}
+function cgPintarPrefs() {
+  CG_MEDIDAS.forEach((m) => {
+    const el = $('cg-pref-' + m.id);
+    if (el) el.textContent = cgTextoPref(cgPrefMedida(m.id));
+  });
+  const resumen = $('cg-pref-resumen');
+  if (resumen) {
+    const faltan = cgMedidasVisibles().filter((m) => !cgPrefMedida(m.id));
+    resumen.textContent = faltan.length
+      ? 'Primera vez: al tocar cada medida te pregunto si es vacío o nivel y si es en cm o pulgadas. Queda guardado para ti.'
+      : 'Tu forma de medir ya está guardada por medida. Si cambiaste, toca «Cambiar forma de medir».';
+  }
 }
 
-/* ---------- Diálogo paso a paso ---------- */
+/* ---------- Diálogo de opciones (botones grandes) ---------- */
 function cgDialogo({ titulo, cuerpo, botones }) {
   return new Promise((resolve) => {
     const fondo = document.createElement('div');
@@ -82,278 +170,533 @@ function cgDialogo({ titulo, cuerpo, botones }) {
       btn.textContent = b.texto;
       btn.addEventListener('click', () => {
         const valor = b.valor !== undefined ? b.valor : (b.leer ? b.leer(fondo) : true);
-        if (valor === null) return; /* validación falló: seguir en el diálogo */
+        if (valor === undefined) return;
         fondo.remove();
         resolve(valor);
       });
       zona.appendChild(btn);
     });
-    const input = fondo.querySelector('input,textarea,select');
-    if (input) setTimeout(() => input.focus(), 50);
   });
 }
-function cgNumero(fondo, id, mensaje) {
-  const v = parseFloat(fondo.querySelector('#' + id).value);
-  if (isNaN(v) || v < 0) { alert(mensaje); return null; }
-  return v;
-}
-
-async function cgPreguntarPreferencia() {
+let cgPreguntando = false;
+async function cgPreguntarMedida(medida) {
   const modo = await cgDialogo({
-    titulo: '¿Cómo mides el lubricante?',
-    cuerpo: `<p>Te sugerimos el método estándar: <strong>medir el nivel del lubricante todos los días</strong>,
-      o en su defecto el <strong>vacío del tanque</strong> (lo que va bajando el nivel día a día).
-      Así la cuenta sale sola y sin confusiones.</p>
-      <p>¿Tú cómo mides?</p>`,
+    titulo: medida.label,
+    cuerpo: '<p>¿Tu medida es el <strong>vacío del tanque</strong> (lo que falta para llenar) o el <strong>nivel de aceite</strong> (lo que hay)?</p>',
     botones: [
-      { texto: 'Mido el nivel (lo que hay)', valor: 'nivel' },
-      { texto: 'Mido el vacío (lo que falta)', valor: 'vacio', clase: 'btn-ghost' },
+      { texto: 'Vacío del tanque', valor: 'vacio' },
+      { texto: 'Nivel de aceite', valor: 'nivel', clase: 'btn-ghost' },
+      { texto: 'Cancelar', valor: null, clase: 'btn-ghost' },
     ],
   });
+  if (!modo) return null;
   const unidad = await cgDialogo({
-    titulo: '¿En qué unidad mides?',
-    cuerpo: '<p>Elige la unidad que usas con tu cinta o tubing. La app convierte sola.</p>',
+    titulo: medida.label,
+    cuerpo: '<p>¿Mides en <strong>centímetros</strong> o en <strong>pulgadas</strong>? La app convierte sola.</p>',
     botones: [
-      { texto: 'Centímetros (cm)', valor: 'cm' },
+      { texto: 'Centímetros', valor: 'cm' },
       { texto: 'Pulgadas', valor: 'pulgadas', clase: 'btn-ghost' },
+      { texto: 'Cancelar', valor: null, clase: 'btn-ghost' },
     ],
   });
-  const descripcion = await cgDialogo({
-    titulo: 'Cuéntanos cómo mides',
-    cuerpo: `<p>Describe con tus palabras cómo sacas la medida (ejemplo: "meto el tubing al tambor de trasvase y mido las pulgadas mojadas").</p>
-      <textarea id="cg-desc" placeholder="Escribe aquí cómo mides…"></textarea>`,
-    botones: [{ texto: 'Guardar', leer: (f) => f.querySelector('#cg-desc').value.trim() }],
-  });
-  const pref = { modo, unidad, descripcion, fecha: new Date().toISOString() };
-  await cgGuardarPref(pref);
+  if (!unidad) return null;
+  const pref = { modo, unidad };
+  await cgGuardarPrefMedida(medida.id, pref);
   return pref;
 }
+async function cgAsegurarPref(medida, input) {
+  if (cgPrefMedida(medida.id) || cgPreguntando) return;
+  cgPreguntando = true;
+  if (input) input.blur();
+  try {
+    const pref = await cgPreguntarMedida(medida);
+    if (pref && input) setTimeout(() => input.focus(), 60);
+  } finally { cgPreguntando = false; }
+}
+async function cgCambiarFormaDeMedir() {
+  if (cgPreguntando) return;
+  cgPreguntando = true;
+  try {
+    for (const medida of cgMedidasVisibles()) {
+      const pref = await cgPreguntarMedida(medida);
+      if (!pref) break; /* canceló: se quedan las que ya cambió */
+    }
+  } finally { cgPreguntando = false; cgPintarPrefs(); }
+}
 
-async function cgCaptura() {
+/* ---------- Últimas medidas guardadas (para el cálculo sin switch) ---------- */
+function cgLecturas() {
+  try { return JSON.parse(localStorage.getItem(CG_LECTURAS_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+function cgGuardarLectura(ingenio, medidaId, lectura) {
+  const todas = cgLecturas();
+  todas[ingenio + '|' + medidaId] = lectura;
+  try { localStorage.setItem(CG_LECTURAS_KEY, JSON.stringify(todas)); } catch (e) { /* no bloquear */ }
+}
+function cgHistorial() {
+  try { return JSON.parse(localStorage.getItem(CG_HIST_KEY) || '[]'); } catch (e) { return []; }
+}
+function cgGuardarHistorial(rows) {
+  try { localStorage.setItem(CG_HIST_KEY, JSON.stringify(rows.slice(0, 500))); } catch (e) { /* lleno: no bloquear */ }
+}
+function cgUltimaMedida(ingenio, medida) {
+  const guardada = cgLecturas()[ingenio + '|' + medida.id];
+  if (guardada && guardada.fecha < todayMX()) return guardada;
+  /* Respaldo: lecturas del flujo guiado anterior. */
+  const vieja = cgHistorial().find((r) => r.ingenio === ingenio &&
+    (r.sistema === medida.legacy || r.sistema === medida.id) && r.fecha < todayMX());
+  if (vieja) return { fecha: vieja.fecha, valor: vieja.medida, unidad: vieja.unidad, modo: vieja.modo };
+  return guardada && guardada.fecha < todayMX() ? guardada : null;
+}
+function cgDiasEntre(desde, hasta) {
+  const a = new Date(desde + 'T12:00:00');
+  const b = new Date(hasta + 'T12:00:00');
+  return Math.round((b - a) / 86400000);
+}
+function cgFechaMenosDias(dias) {
+  const d = new Date(todayMX() + 'T12:00:00');
+  d.setDate(d.getDate() - dias);
+  return d.toISOString().slice(0, 10);
+}
+
+/* ---------- Formulario ---------- */
+function cgPintarCampos() {
+  const lubs = cgLubricantesMapa();
+  CG_MEDIDAS.forEach((m) => {
+    const fila = $('cg-fila-' + m.id);
+    if (fila) fila.classList.toggle('hidden', !lubs[m.sistema]);
+  });
+  const conAyer = $('cg-con-ayer') && $('cg-con-ayer').checked;
+  document.querySelectorAll('.cg-ayer').forEach((el) => el.classList.toggle('hidden', !conAyer));
+  const fechaWrap = $('cg-fecha-anterior-wrap');
+  if (fechaWrap) fechaWrap.classList.toggle('hidden', !conAyer);
+  if (conAyer && $('cg-fecha-anterior') && !$('cg-fecha-anterior').value) {
+    /* Lunes: la última medida es del sábado. Otro día: ayer. */
+    const esLunes = new Date(todayMX() + 'T12:00:00').getDay() === 1;
+    $('cg-fecha-anterior').value = cgFechaMenosDias(esLunes ? 2 : 1);
+  }
+  cgPintarPrefs();
+}
+function cgValorInput(id) {
+  const el = $(id);
+  if (!el || el.value === '') return null;
+  const v = parseFloat(String(el.value).replace(',', '.'));
+  return isNaN(v) || v < 0 ? NaN : v;
+}
+
+/* Faltan medidas del día anterior: avisar cuáles y llevar directo a
+ * colocarlas con la opción «¿Colocar medidas de ayer?». */
+async function cgAvisarFaltanAyer(faltanAyer, conAyer) {
+  const colocar = await cgDialogo({
+    titulo: 'Faltan los datos del día anterior',
+    cuerpo: `<p>Para calcular el consumo necesito la medida anterior de:</p>
+      <ul>${faltanAyer.map((f) => `<li><strong>${esc(f.label)}</strong></li>`).join('')}</ul>
+      <p>${conAyer
+        ? 'La opción <strong>«¿Colocar medidas de ayer?»</strong> ya está encendida: solo escribe las medidas que faltan en los campos «Medida de ayer».'
+        : 'No hay medida anterior guardada. Colócala con la opción <strong>«¿Colocar medidas de ayer?»</strong> de arriba (la del lunes, cuando el domingo no se va al ingenio).'}</p>
+      <p>Sin esos datos no se calcula nada, no se inventa.</p>`,
+    botones: [
+      { texto: 'Colocar medidas de ayer', valor: true },
+      { texto: 'Cancelar', valor: false, clase: 'btn-ghost' },
+    ],
+  });
+  if (!colocar) return;
+  const sw = $('cg-con-ayer');
+  if (sw) sw.checked = true;
+  cgPintarCampos();
+  const primero = faltanAyer[0];
+  const destino = (primero && primero.id ? $('cg-ayer-' + primero.id) : null) || $('cg-fecha-anterior');
+  if (destino) {
+    destino.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setTimeout(() => destino.focus(), 250);
+  }
+}
+
+/* ================= Cotejo de consumos =================
+ * Una sola cifra por ingenio+fecha+sistema: el cálculo de Consumo del
+ * día se coteja contra el consumo escrito en el reporte a mano (foto
+ * de Preregistro revisada por Kara, prellenado en Registro del día, o
+ * ya guardado en captures). Tolerancia: diferencia mayor a 5 kg o
+ * 15% (la que sea mayor) = discrepancia; nunca se sobrescribe en
+ * silencio. El dato canónico queda en localStorage y es el que se
+ * escribe en Registro del día (de ahí sale captures/Hoy). */
+const CG_CANON_KEY = 'laapsa_consumo_canonico_v1';
+const CG_CAMPO_RD = { chumaceras: 'reg-consumo-dia', coronas: 'rd-consumo-coronas', transmisiones: 'rd-consumo-transmisiones' };
+function cgCanonTodos() {
+  try { return JSON.parse(localStorage.getItem(CG_CANON_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+function cgCanonClave(ingenio, fecha) { return normTexto(ingenio) + '|' + fecha; }
+function cgCanonLeer(ingenio, fecha) { return cgCanonTodos()[cgCanonClave(ingenio, fecha)] || null; }
+function cgCanonGuardar(ingenio, fecha, registro) {
+  const todos = cgCanonTodos();
+  todos[cgCanonClave(ingenio, fecha)] = { ingenio, fecha, ...registro, actualizado: new Date().toISOString() };
+  try { localStorage.setItem(CG_CANON_KEY, JSON.stringify(todos)); } catch (e) { /* no bloquear */ }
+  cgPintarCotejoRD();
+  return todos[cgCanonClave(ingenio, fecha)];
+}
+function cgNum(v) {
+  if (v === null || v === undefined || v === '' || v === '—') return null;
+  const n = parseFloat(String(v).replace(',', '.'));
+  return isNaN(n) ? null : Math.round(n * 10) / 10;
+}
+function cgEsDiscrepancia(calculado, reporte) {
+  const dif = Math.abs(calculado - reporte);
+  return dif > Math.max(5, 0.15 * Math.max(Math.abs(calculado), Math.abs(reporte)));
+}
+/* Consumo escrito del reporte a mano para ingenio/fecha, por sistema.
+ * Fuentes, en orden: campos de Registro del día (origen Kara o manual,
+ * nunca el calculado), registro ya guardado en el teléfono (captures
+ * notes) y revisión de Kara en report_reviews. */
+async function cgConsumoReporte(ingenio, fecha) {
+  const salida = {};
+  const rdIng = ($('reg-ingenio') || {}).value || '';
+  const rdFecha = ($('reg-fecha') || {}).value || '';
+  if (normTexto(rdIng) === normTexto(ingenio) && rdFecha === fecha) {
+    Object.entries(CG_CAMPO_RD).forEach(([sistema, id]) => {
+      const el = $(id);
+      if (!el || (el.dataset && el.dataset.origen === 'calculado')) return;
+      const v = cgNum(el.value);
+      if (v !== null) salida[sistema] = v;
+    });
+    if (Object.keys(salida).length) return salida;
+  }
+  try {
+    const local = (typeof registrosLocales === 'function' ? registrosLocales() : [])
+      .find((r) => normTexto(r.ingenio) === normTexto(ingenio) && r.capture_date === fecha && r.notes &&
+        !/cotejo consumo/i.test(r.notes));
+    if (local) {
+      const m = /consumo chumaceras\s*([0-9]+(?:[.,][0-9]+)?)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg(?:,\s*transmisiones\s*([0-9]+(?:[.,][0-9]+)?)\s*kg)?/i.exec(local.notes);
+      if (m) {
+        salida.chumaceras = cgNum(m[1]); salida.coronas = cgNum(m[2]);
+        if (m[3]) salida.transmisiones = cgNum(m[3]);
+        return salida;
+      }
+      if (local.consumption_day_kg != null) { salida.chumaceras = cgNum(local.consumption_day_kg); return salida; }
+    }
+  } catch (e) { /* sigue a la revisión */ }
+  try {
+    if (typeof testMode !== 'undefined' && !testMode && currentUser && navigator.onLine) {
+      let q = sb.from('report_reviews').select('*').eq('estado', 'revisada')
+        .order('created_at', { ascending: false }).limit(20);
+      q = normTexto(ingenio).startsWith('tala') ? q.ilike('ingenio', 'Tala%') : q.eq('ingenio', ingenio);
+      const { data } = await q;
+      for (const r of (data || [])) {
+        const datos = (r.datos && typeof r.datos === 'object') ? r.datos : {};
+        const camposCrudos = (datos.campos && typeof datos.campos === 'object') ? datos.campos : datos;
+        const campos = typeof rdPrepararDatosRegistro === 'function'
+          ? rdPrepararDatosRegistro(camposCrudos, datos) : camposCrudos;
+        const fechaRev = r.fecha || campos['reg-fecha'] || '';
+        const ingRev = campos['reg-ingenio'] || r.ingenio || '';
+        if (fechaRev !== fecha || normTexto(ingRev) !== normTexto(ingenio)) continue;
+        Object.entries(CG_CAMPO_RD).forEach(([sistema, id]) => {
+          const v = cgNum(campos[id]);
+          if (v !== null) salida[sistema] = v;
+        });
+        if (Object.keys(salida).length) return salida;
+      }
+    }
+  } catch (e) { /* sin red/tabla: cotejo solo con lo local */ }
+  return salida;
+}
+/* Compara calculado vs reporte; si hay discrepancia pregunta qué cifra
+ * queda. Devuelve el registro canónico ya guardado. */
+async function cgCotejarYGuardar(ingenio, fecha, calculados) {
+  const reporte = await cgConsumoReporte(ingenio, fecha);
+  /* Si el reporte ya se cotejó antes, conservarlo aunque Registro del
+   * día ya traiga la cifra final (origen calculado). */
+  const previo = cgCanonLeer(ingenio, fecha);
+  if (previo && previo.sistemas) {
+    Object.entries(previo.sistemas).forEach(([sistema, v]) => {
+      if (reporte[sistema] === undefined && v.reporte !== null && v.reporte !== undefined) reporte[sistema] = v.reporte;
+    });
+  }
+  const sistemas = {};
+  const discrepancias = [];
+  Object.entries(calculados).forEach(([sistema, calculado]) => {
+    const rep = reporte[sistema] !== undefined ? reporte[sistema] : null;
+    const disc = rep !== null && cgEsDiscrepancia(calculado, rep);
+    if (disc) discrepancias.push({ sistema, calculado, reporte: rep });
+    sistemas[sistema] = { calculado, reporte: rep, final: calculado, fuente: 'calculado',
+      estado: rep === null ? 'sin-reporte' : (disc ? 'discrepancia' : 'cotejado') };
+  });
+  if (discrepancias.length) {
+    const usarCalculado = await cgDialogo({
+      titulo: 'Discrepancia de consumo',
+      cuerpo: discrepancias.map((d) =>
+        `<p><strong>Discrepancia en ${esc(CG_SISTEMAS[d.sistema].label.toLowerCase())}:</strong> calculado <strong>${d.calculado} kg</strong>, reporte a mano <strong>${d.reporte} kg</strong>. Revisa las medidas o el reporte.</p>`).join('') +
+        '<p>¿Qué cifra queda guardada en Registro del día y en Consumo del día? Debe ser la misma en las dos pestañas.</p>',
+      botones: [
+        { texto: 'Usar el calculado', valor: true },
+        { texto: 'Dejar el del reporte', valor: false, clase: 'btn-yellow' },
+      ],
+    });
+    discrepancias.forEach((d) => {
+      const s = sistemas[d.sistema];
+      s.final = usarCalculado ? d.calculado : d.reporte;
+      s.fuente = usarCalculado ? 'calculado' : 'reporte';
+      s.estado = usarCalculado ? 'discrepancia-calculado' : 'discrepancia-reporte';
+      s.discrepancia = `calculado ${d.calculado} kg vs reporte a mano ${d.reporte} kg; quedó ${s.final} kg (${s.fuente})`;
+    });
+  }
+  const estado = discrepancias.length
+    ? (Object.values(sistemas).some((s) => s.estado === 'discrepancia-reporte') ? 'discrepancia-reporte' : 'discrepancia-calculado')
+    : (Object.values(sistemas).some((s) => s.estado === 'cotejado') ? 'cotejado' : 'sin-reporte');
+  return cgCanonGuardar(ingenio, fecha, { sistemas, estado });
+}
+/* Escribe el dato canónico final en Registro del día (misma cifra que
+ * Consumo del día), solo si ese registro es del mismo ingenio/fecha. */
+function cgAplicarCanonicoRD(registro) {
+  if (!registro) return false;
+  const rdIng = ($('reg-ingenio') || {}).value || '';
+  const rdFecha = ($('reg-fecha') || {}).value || '';
+  if (rdIng && normTexto(rdIng) !== normTexto(registro.ingenio)) return false;
+  if (rdFecha && rdFecha !== registro.fecha) return false;
+  Object.entries(registro.sistemas || {}).forEach(([sistema, s]) => {
+    const el = $(CG_CAMPO_RD[sistema]);
+    if (!el) return;
+    el.value = s.final;
+    el.dataset.origen = 'calculado';
+    el.classList.remove('de-kara', 'de-ultima');
+  });
+  const total = Object.values(registro.sistemas || {}).reduce((a, s) => a + (s.final || 0), 0);
+  const calc = $('rd-consumo-calc');
+  if (calc) { calc.value = Math.round(total * 10) / 10; calc.dataset.origen = 'calculado'; }
+  cgPintarCotejoRD();
+  return true;
+}
+/* Marca visible en Registro del día con el estado del cotejo. */
+function cgPintarCotejoRD() {
+  const el = $('rd-cotejo-consumo');
+  if (!el) return;
+  const ingenio = ($('reg-ingenio') || {}).value || '';
+  const fecha = ($('reg-fecha') || {}).value || todayMX();
+  const reg = ingenio ? cgCanonLeer(ingenio, fecha) : null;
+  if (!reg) { el.className = 'notice info hidden'; el.textContent = ''; return; }
+  const detalle = Object.entries(reg.sistemas || {}).map(([sistema, s]) =>
+    `${CG_SISTEMAS[sistema].label}: ${s.final} kg` +
+    (s.reporte !== null && s.reporte !== undefined
+      ? ` (calculado ${s.calculado} kg, reporte a mano ${s.reporte} kg)` : ` (calculado ${s.calculado} kg, sin reporte a mano)`)).join(' · ');
+  el.className = 'notice ' + (String(reg.estado).startsWith('discrepancia') ? 'warn' : 'info');
+  el.textContent = (reg.estado === 'cotejado' ? 'Consumo cotejado: coincide con el reporte a mano. '
+    : reg.estado === 'sin-reporte' ? 'Consumo calculado guardado; aún sin reporte a mano para cotejar. '
+    : 'Discrepancia anotada: quedó la cifra elegida, la misma en Registro del día y Consumo del día. ') + detalle;
+}
+/* Cuando Kara prellena Registro del día DESPUÉS de calcular: cotejar
+ * contra el canónico y aplicar la cifra final elegida. */
+async function cgCotejarConReporteRD() {
+  const ingenio = ($('reg-ingenio') || {}).value || '';
+  const fecha = ($('reg-fecha') || {}).value || todayMX();
+  const reg = ingenio ? cgCanonLeer(ingenio, fecha) : null;
+  if (!reg || !reg.sistemas) { cgPintarCotejoRD(); return; }
+  const calculados = {};
+  Object.entries(reg.sistemas).forEach(([sistema, s]) => { calculados[sistema] = s.calculado; });
+  const nuevo = await cgCotejarYGuardar(ingenio, fecha, calculados);
+  cgAplicarCanonicoRD(nuevo);
+}
+window.cgCotejarConReporteRD = cgCotejarConReporteRD;
+window.cgPintarCotejoRD = cgPintarCotejoRD;
+
+/* ---------- Parámetro por aplicación (Kevin 20/12/2026) ----------
+ * Al calcular el consumo del día se le recuerda al técnico el
+ * parámetro de cada aplicación: rojo si el consumo kg/día está por
+ * arriba, verde si está igual o por debajo. El parámetro sale de
+ * la tabla del Compendio (compendio.js: compParametroKgDia, misma
+ * PROGRAMA_SEMANAL, con asentamiento de primeras semanas). */
+/* Primera captura del ingenio en la app (para su número de semana):
+ * registros locales, historial de Consumo del día y captures en
+ * Supabase; Tala A+B cuentan como un solo ingenio, como el
+ * Compendio. null si no se puede determinar (sin red ni locales):
+ * entonces el parámetro usa el KG/día estable. */
+async function cgPrimeraCaptura(ingenio) {
+  const base = normTexto(String(ingenio || '').split('·')[0]);
+  const fechas = [];
+  try {
+    registrosLocales().forEach((r) => {
+      if (r.capture_date && normTexto(String(r.ingenio || '').split('·')[0]) === base) fechas.push(r.capture_date);
+    });
+  } catch (e) { /* sin registros locales */ }
+  cgHistorial().forEach((r) => {
+    if (r.fecha && normTexto(String(r.ingenio || '').split('·')[0]) === base) fechas.push(r.fecha);
+  });
+  try {
+    if (typeof testMode === 'undefined' || !testMode) {
+      const ids = (typeof ingeniosFromDb !== 'undefined' && ingeniosFromDb ? ingeniosFromDb : [])
+        .filter((x) => normTexto(String(x.name || '').split('·')[0]) === base)
+        .map((x) => x.id);
+      if (ids.length && navigator.onLine) {
+        const { data } = await sb.from('captures').select('capture_date')
+          .in('ingenio_id', ids).order('capture_date', { ascending: true }).limit(1);
+        if (data && data[0] && data[0].capture_date) fechas.push(data[0].capture_date);
+      }
+    }
+  } catch (e) { /* sin red: queda lo local */ }
+  return fechas.length ? fechas.sort()[0] : null;
+}
+/* Bloque de alerta de una aplicación. kgDia = consumo calculado. */
+function cgParametroHtml(ingenio, sistemaId, kgDia, semanaNum) {
+  const label = CG_SISTEMAS[sistemaId].label.toLowerCase();
+  const param = typeof compParametroKgDia === 'function'
+    ? compParametroKgDia(ingenio, sistemaId, semanaNum) : null;
+  if (param === null || param === undefined) {
+    return `<div class="cg-parametro sin-parametro">Parámetro ${esc(label)}: sin parámetro registrado</div>`;
+  }
+  const dif = Math.round((kgDia - param) * 10) / 10;
+  const arriba = dif > 0;
+  const texto = arriba
+    ? `Por arriba del parámetro (+${dif.toFixed(1)} kg/día)`
+    : (dif === 0 ? 'Dentro del parámetro (igual)' : `Dentro del parámetro (−${Math.abs(dif).toFixed(1)} kg/día)`);
+  return `<div class="cg-parametro ${arriba ? 'arriba' : 'dentro'}">Parámetro ${esc(label)}: ${param.toFixed(2)} kg/día<br>${esc(texto)}</div>`;
+}
+
+async function cgCalcularYGuardar() {
   const ingenio = $('cg-ingenio').value;
   if (!ingenio) { showErr('Elige el ingenio.'); return; }
-  const sistemaId = $('cg-sistema').value;
-  const sistema = CG_SISTEMAS[sistemaId];
-  const lubricante = $('cg-lubricante').value;
-  let pref = cgPref();
-  if (!pref) pref = await cgPreguntarPreferencia();
-  const unidadTxt = pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm';
-  const modoTxt = pref.modo === 'vacio' ? 'vacío (lo que falta para llenar)' : 'nivel (lo que hay)';
-  const ultima = cgUltima(ingenio, sistemaId);
+  const conAyer = $('cg-con-ayer').checked;
+  const hoy = todayMX();
+  const fechaAnteriorManual = conAyer ? ($('cg-fecha-anterior').value || '') : '';
+  const visibles = cgMedidasVisibles();
+  if (conAyer && (!fechaAnteriorManual || fechaAnteriorManual >= hoy)) {
+    const conHoy = visibles.filter((m) => cgValorInput('cg-hoy-' + m.id) !== null);
+    if (!conHoy.length) { showErr('Escribe al menos una medida de hoy.'); return; }
+    await cgAvisarFaltanAyer(
+      [{ id: null, label: 'Fecha de la medida anterior (antes de hoy)' },
+       ...conHoy.filter((m) => { const v = cgValorInput('cg-ayer-' + m.id); return v === null || isNaN(v); })
+         .map((m) => ({ id: m.id, label: m.label }))], conAyer);
+    return;
+  }
+  const detalle = [];
+  const faltantes = [];
+  const faltanAyer = [];
+  const avisos = [];
+  for (const medida of visibles) {
+    const valorHoy = cgValorInput('cg-hoy-' + medida.id);
+    if (valorHoy === null) { avisos.push(`${medida.label}: sin medida de hoy, no se cuenta.`); continue; }
+    if (isNaN(valorHoy)) { faltantes.push(`${medida.label}: la medida de hoy no es un número válido.`); continue; }
+    let pref = cgPrefMedida(medida.id);
+    if (!pref) {
+      pref = await cgPreguntarMedida(medida);
+      if (!pref) { showErr(`Falta decir cómo mides en ${medida.label}.`); return; }
+    }
+    let anterior = null;
+    if (conAyer) {
+      const valorAyer = cgValorInput('cg-ayer-' + medida.id);
+      if (valorAyer === null || isNaN(valorAyer)) {
+        faltanAyer.push({ id: medida.id, label: medida.label });
+        continue;
+      }
+      anterior = { fecha: fechaAnteriorManual, valor: valorAyer, unidad: pref.unidad, modo: pref.modo };
+    } else {
+      anterior = cgUltimaMedida(ingenio, medida);
+      if (!anterior) {
+        faltanAyer.push({ id: medida.id, label: medida.label });
+        continue;
+      }
+    }
+    const dias = cgDiasEntre(anterior.fecha, hoy);
+    if (dias < 1) { faltantes.push(`${medida.label}: la medida anterior no es de un día antes.`); continue; }
+    if (cgACm(valorHoy, pref.unidad) > medida.alturaCm + 5 ||
+        cgACm(anterior.valor, anterior.unidad) > medida.alturaCm + 5) {
+      avisos.push(`${medida.label}: una medida pasa la altura del tanque (${medida.alturaCm} cm), revisa vacío/nivel y unidad.`);
+    }
+    /* Factor con la densidad del lubricante de ESE sistema según el
+     * mapa (ej. coronas de Ameca con BR25000, chumaceras con 46K). */
+    const lubricante = cgLubricanteSistema(medida.sistema);
+    const kg = cgConsumoMedidaKg(medida, lubricante, anterior,
+      { valor: valorHoy, unidad: pref.unidad, modo: pref.modo });
+    detalle.push({ medida, valorHoy, pref, anterior, dias, kg, lubricante });
+  }
+  if (faltanAyer.length) { await cgAvisarFaltanAyer(faltanAyer, conAyer); return; }
+  if (faltantes.length) {
+    $('cg-resultado').innerHTML = `<div class="notice warn"><strong>Falta información, no se inventa:</strong><br>${faltantes.map(esc).join('<br>')}</div>`;
+    return;
+  }
+  if (!detalle.length) { showErr('Escribe al menos una medida de hoy.'); return; }
 
-  const medidaHoy = await cgDialogo({
-    titulo: sistema.label,
-    cuerpo: `<p>Ingenio: <strong>${esc(ingenio)}</strong></p>
-      <p>Mide el <strong>${modoTxt}</strong> y escribe el número en <strong>${unidadTxt}</strong>, tal como lo ves. No hagas cuentas.</p>
-      <label>Medida de hoy (${unidadTxt})</label>
-      <input id="cg-medida" type="number" step="0.1" min="0" inputmode="decimal">
-      ${ultima ? `<p class="muted small">Última lectura: ${esc(ultima.fecha)} · ${ultima.medida} ${esc(ultima.unidad)} (${esc(ultima.modo)}).</p>` : '<p class="muted small">Es la primera lectura de este sistema en este teléfono.</p>'}`,
+  /* Balance por sistema: chumaceras = trasvase + Farval 1 + Farval 2. */
+  const porSistema = {};
+  detalle.forEach((d) => {
+    const s = porSistema[d.medida.sistema] || (porSistema[d.medida.sistema] = { kg: 0, dias: d.dias, partes: [] });
+    s.kg += d.kg;
+    s.dias = Math.max(s.dias, d.dias);
+    s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha}) = ${d.kg.toFixed(1)} kg`);
+  });
+  /* Ventana con los consumos calculados: «Corregir medidas» regresa al
+   * formulario con los valores intactos y todavía no guarda nada;
+   * «Aceptar y guardar» guarda como siempre. */
+  const negativos = Object.entries(porSistema).filter(([, s]) => s.kg < 0);
+  /* Semana del ingenio para el parámetro (asentamiento primeras
+   * semanas); sin primera captura, parámetro estable. */
+  const semanaIngenio = typeof compSemanaDeIngenio === 'function'
+    ? compSemanaDeIngenio(await cgPrimeraCaptura(ingenio), hoy) : null;
+  const aceptar = await cgDialogo({
+    titulo: 'Consumos calculados',
+    cuerpo: `<p><strong>${esc(ingenio)}</strong> · ${esc(hoy)} · ${Object.keys(porSistema).map((k) => `${esc(CG_SISTEMAS[k].label)}: ${esc(cgLubricanteSistema(k) === 'Viscopren' ? 'Viscopren NTX' : cgLubricanteSistema(k))}`).join(' · ')}</p>
+      ${Object.entries(porSistema).map(([sistemaId, s]) => `
+        <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${s.kg.toFixed(1)} kg</strong>
+        en ${s.dias} día(s) (<strong>${(s.kg / s.dias).toFixed(1)} kg/día</strong>)<br>
+        <span class="muted small">${s.partes.map(esc).join('<br>')}</span></p>
+        ${cgParametroHtml(ingenio, sistemaId, s.kg / s.dias, semanaIngenio)}`).join('')}
+      ${negativos.map(([k, s]) => `<p><strong>${esc(CG_SISTEMAS[k].label)}</strong> da <strong>${s.kg.toFixed(1)} kg</strong>: hoy hay más que antes. Pasa si hubo reposición/cambio de tambo o si una medida va al revés (vacío vs nivel).</p>`).join('')}
+      ${avisos.map((a) => `<p>${esc(a)}</p>`).join('')}
+      <p>Si algo salió mal, toca <strong>«Corregir medidas»</strong> y vuelve a calcular.</p>`,
     botones: [
-      { texto: 'Siguiente', leer: (f) => cgNumero(f, 'cg-medida', 'Escribe la medida de hoy en números.') },
-      { texto: 'Cancelar', valor: 'cancelar', clase: 'btn-ghost' },
+      { texto: 'Corregir medidas', valor: false, clase: 'btn-yellow' },
+      { texto: 'Aceptar y guardar', valor: true },
     ],
   });
-  if (medidaHoy === 'cancelar') return;
-
-  /* Validación de rango */
-  const medidaCm = cgACm(medidaHoy, pref.unidad);
-  if (medidaCm > sistema.alturaCm + 5) {
-    const seguir = await cgDialogo({
-      titulo: 'Revisa la medida',
-      cuerpo: `<p>${medidaHoy} ${unidadTxt} es más que la altura del ${sistema.tipo === 'tambor' ? 'tambor' : 'tanque'} (${sistema.alturaCm} cm).
-        ¿Seguro que mediste el ${modoTxt} en ${unidadTxt}?</p>`,
-      botones: [
-        { texto: 'Sí, así es', valor: true },
-        { texto: 'No, voy a corregir', valor: false, clase: 'btn-ghost' },
-      ],
-    });
-    if (!seguir) return cgCaptura();
-  }
-
-  let medidaAnterior = ultima ? ultima.medida : null;
-  let unidadAnterior = ultima ? ultima.unidad : pref.unidad;
-  let modoAnterior = ultima ? ultima.modo : pref.modo;
-  if (!ultima) {
-    const anterior = await cgDialogo({
-      titulo: '¿Y la lectura anterior?',
-      cuerpo: `<p>Para sacar el gasto necesito la medida anterior del mismo ${sistema.tipo === 'tambor' ? 'tambor' : 'tanque'}.
-        Si la tienes, escríbela en ${unidadTxt} (${modoTxt}). Si no la tienes, guarda esta como primera lectura y mañana ya sale la cuenta.</p>
-        <label>Medida anterior (${unidadTxt})</label>
-        <input id="cg-anterior" type="number" step="0.1" min="0" inputmode="decimal">`,
-      botones: [
-        { texto: 'La tengo, seguir', leer: (f) => cgNumero(f, 'cg-anterior', 'Escribe la medida anterior o toca "No la tengo".') },
-        { texto: 'No la tengo', valor: 'sin-anterior', clase: 'btn-ghost' },
-      ],
-    });
-    if (anterior === 'sin-anterior') {
-      const existencia = cgExistenciaKg(sistema, lubricante, medidaHoy, pref.unidad, pref.modo);
-      cgGuardarLectura({ ingenio, sistemaId, sistema, lubricante, pref, medidaHoy, existenciaHoy: existencia, gastoKg: null, dias: null, nota: 'Primera lectura (base)' });
-      await cgDialogo({
-        titulo: 'Lectura guardada',
-        cuerpo: `<p>Hoy hay <strong>${existencia.toFixed(1)} kg</strong> en ${esc(sistema.label)}.</p>
-          <p>En la próxima medición la app ya te dice cuánto se gastó.</p>`,
-        botones: [{ texto: 'Entendido', valor: true }],
-      });
-      return;
+  if (!aceptar) {
+    $('cg-resultado').innerHTML = '<div class="notice warn">Todavía no se guarda nada. Corrige las medidas y vuelve a tocar «Calcular consumos del día».</div>';
+    const primero = detalle.length ? $('cg-hoy-' + detalle[0].medida.id) : $('cg-calcular');
+    if (primero) {
+      primero.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => primero.focus(), 250);
     }
-    medidaAnterior = anterior;
+    return;
   }
 
-  const mismo = await cgDialogo({
-    titulo: '¿Es el mismo tambor/tanque?',
-    cuerpo: `<p>¿Es el <strong>mismo ${sistema.tipo === 'tambor' ? 'tambor' : 'tanque'}</strong> de la última lectura,
-      o ya cambiaron a uno nuevo?</p>`,
-    botones: [
-      { texto: 'Es el mismo', valor: true },
-      { texto: 'Cambiaron a uno nuevo', valor: false, clase: 'btn-yellow' },
-    ],
-  });
-
-  const dias = await cgDialogo({
-    titulo: '¿Cuántos días pasaron?',
-    cuerpo: `<p>¿Cuántos días pasaron desde la última lectura hasta hoy?
-      Si mediste ayer, es 1. Si fue el viernes y hoy es lunes, son 3.</p>
-      <label>Días</label><input id="cg-dias" type="number" step="1" min="1" value="1" inputmode="numeric">`,
-    botones: [{ texto: 'Siguiente', leer: (f) => {
-      const v = cgNumero(f, 'cg-dias', 'Escribe los días en números (mínimo 1).');
-      return v === null || v < 1 ? null : Math.round(v);
-    } }],
-  });
-
-  const existenciaAnterior = cgExistenciaKg(sistema, lubricante, medidaAnterior, unidadAnterior, modoAnterior);
-  const existenciaHoy = cgExistenciaKg(sistema, lubricante, medidaHoy, pref.unidad, pref.modo);
-  let gastoKg;
-  let nota = '';
-
-  if (mismo) {
-    const reposicion = await cgDialogo({
-      titulo: '¿Hubo reposición?',
-      cuerpo: `<p>Desde la última lectura, ¿le echaron lubricante a este ${sistema.tipo === 'tambor' ? 'tambor' : 'tanque'} (reposición / relleno)?</p>`,
-      botones: [
-        { texto: 'No, nada', valor: 0 },
-        { texto: 'Sí, le echaron', valor: 'si', clase: 'btn-yellow' },
-      ],
-    });
-    let entradaKg = 0;
-    if (reposicion === 'si') {
-      const cmRep = await cgDialogo({
-        titulo: '¿Cuánto le echaron?',
-        cuerpo: `<p>¿Cuántos ${unidadTxt} subió el nivel con la reposición? Si no sabes, escribe los kilos que le echaron en la segunda casilla.</p>
-          <label>Subió (${unidadTxt})</label><input id="cg-rep-cm" type="number" step="0.1" min="0" inputmode="decimal">
-          <label>O en kilos (kg)</label><input id="cg-rep-kg" type="number" step="0.1" min="0" inputmode="decimal">`,
-        botones: [{ texto: 'Siguiente', leer: (f) => {
-          const cm = parseFloat(f.querySelector('#cg-rep-cm').value);
-          const kg = parseFloat(f.querySelector('#cg-rep-kg').value);
-          if (!isNaN(kg) && kg > 0) return kg;
-          if (!isNaN(cm) && cm > 0) return cgACm(cm, pref.unidad) * cgFactorKgCm(sistema.tipo, lubricante);
-          alert('Escribe cuánto subió o cuántos kilos le echaron.');
-          return null;
-        } }],
-      });
-      entradaKg = cmRep;
-      nota = `Reposición de ${entradaKg.toFixed(1)} kg.`;
-    }
-    gastoKg = existenciaAnterior + entradaKg - existenciaHoy;
-  } else {
-    const quedo = await cgDialogo({
-      titulo: 'El tambor anterior',
-      cuerpo: `<p>Cuando quitaron el ${sistema.tipo === 'tambor' ? 'tambor' : 'tanque'} anterior, ¿quedó vacío o todavía tenía?</p>`,
-      botones: [
-        { texto: 'Quedó vacío', valor: 0 },
-        { texto: 'Todavía tenía', valor: 'tenia', clase: 'btn-yellow' },
-      ],
-    });
-    let sobranteKg = 0;
-    if (quedo === 'tenia') {
-      const medidaSobrante = await cgDialogo({
-        titulo: '¿Cuánto le quedó?',
-        cuerpo: `<p>¿Cuánto marcaba el anterior cuando lo quitaron? Escríbelo en ${unidadTxt} (${modoTxt}).</p>
-          <label>Medida del anterior al quitarlo (${unidadTxt})</label>
-          <input id="cg-sobrante" type="number" step="0.1" min="0" inputmode="decimal">`,
-        botones: [{ texto: 'Siguiente', leer: (f) => cgNumero(f, 'cg-sobrante', 'Escribe la medida que le quedó.') }],
-      });
-      sobranteKg = cgExistenciaKg(sistema, lubricante, medidaSobrante, pref.unidad, pref.modo);
-    }
-    const lleno = await cgDialogo({
-      titulo: 'El tambor nuevo',
-      cuerpo: '<p>¿El nuevo entró lleno?</p>',
-      botones: [
-        { texto: 'Sí, lleno', valor: true },
-        { texto: 'No, entró a medias', valor: false, clase: 'btn-ghost' },
-      ],
-    });
-    let inicialKg = cgCapacidadKg(sistema, lubricante);
-    if (!lleno) {
-      const medidaInicial = await cgDialogo({
-        titulo: '¿Cómo entró el nuevo?',
-        cuerpo: `<p>¿Cuánto marcaba el nuevo cuando lo pusieron? En ${unidadTxt} (${modoTxt}).</p>
-          <label>Medida al ponerlo (${unidadTxt})</label>
-          <input id="cg-inicial" type="number" step="0.1" min="0" inputmode="decimal">`,
-        botones: [{ texto: 'Siguiente', leer: (f) => cgNumero(f, 'cg-inicial', 'Escribe la medida inicial del nuevo.') }],
-      });
-      inicialKg = cgExistenciaKg(sistema, lubricante, medidaInicial, pref.unidad, pref.modo);
-    }
-    gastoKg = (existenciaAnterior - sobranteKg) + (inicialKg - existenciaHoy);
-    nota = `Cambio de tambor. Sobrante anterior ${sobranteKg.toFixed(1)} kg, nuevo entró con ${inicialKg.toFixed(1)} kg.`;
-  }
-
-  /* Validaciones amables */
-  const capacidad = cgCapacidadKg(sistema, lubricante);
-  if (gastoKg < 0) {
-    const seguir = await cgDialogo({
-      titulo: 'Algo no cuadra',
-      cuerpo: `<p>La cuenta da <strong>${gastoKg.toFixed(1)} kg</strong>, o sea que hoy hay más que antes.
-        Eso pasa si hubo reposición o cambio de tambor y no se declaró, o si una medida se escribió al revés (nivel vs vacío).</p>
-        <p>¿Quieres corregir o guardar así?</p>`,
-      botones: [
-        { texto: 'Corregir', valor: false },
-        { texto: 'Guardar así', valor: true, clase: 'btn-ghost' },
-      ],
-    });
-    if (!seguir) return cgCaptura();
-  }
-  if (gastoKg > capacidad) {
-    const seguir = await cgDialogo({
-      titulo: 'Gasto muy grande',
-      cuerpo: `<p>La cuenta da <strong>${gastoKg.toFixed(1)} kg</strong> en ${dias} día(s), más de lo que cabe en el
-        ${sistema.tipo === 'tambor' ? 'tambor' : 'tanque'} (${capacidad.toFixed(0)} kg).
-        Revisa si la medida es nivel o vacío y si hubo cambio de tambor.</p>
-        <p>¿Quieres corregir o guardar así?</p>`,
-      botones: [
-        { texto: 'Corregir', valor: false },
-        { texto: 'Guardar así', valor: true, clase: 'btn-ghost' },
-      ],
-    });
-    if (!seguir) return cgCaptura();
-  }
-
-  const porDia = gastoKg / dias;
-  cgGuardarLectura({ ingenio, sistemaId, sistema, lubricante, pref, medidaHoy, existenciaHoy, gastoKg, dias, nota });
-  await cgDialogo({
-    titulo: 'Listo ✅',
-    cuerpo: `<p style="font-size:18px">Se gastaron <strong>${gastoKg.toFixed(1)} kg</strong> en <strong>${dias} día(s)</strong>
-      (<strong>${porDia.toFixed(1)} kg/día</strong>) en ${esc(sistema.label)}.</p>
-      <p class="muted">Había ${existenciaAnterior.toFixed(1)} kg y hoy quedan ${existenciaHoy.toFixed(1)} kg.${nota ? ' ' + esc(nota) : ''}</p>`,
-    botones: [{ texto: 'Entendido', valor: true }],
-  });
-}
-
-function cgGuardarLectura({ ingenio, sistemaId, sistema, lubricante, pref, medidaHoy, existenciaHoy, gastoKg, dias, nota }) {
-  const row = {
-    id: uuid(), fecha: todayMX(), ingenio, sistema: sistemaId, sistemaLabel: sistema.label,
-    lubricante, medida: medidaHoy, unidad: pref.unidad, modo: pref.modo,
-    existenciaKg: Math.round(existenciaHoy * 10) / 10,
-    gastoKg: gastoKg === null ? null : Math.round(gastoKg * 10) / 10,
-    dias, kgDia: gastoKg === null || !dias ? null : Math.round((gastoKg / dias) * 10) / 10,
-    nota: nota || '', sincronizado: false, createdAt: new Date().toISOString(),
-  };
+  /* Guardar: últimas medidas, historial local y tank_logs por sistema. */
+  detalle.forEach((d) => cgGuardarLectura(ingenio, d.medida.id,
+    { fecha: hoy, valor: d.valorHoy, unidad: d.pref.unidad, modo: d.pref.modo }));
   const hist = cgHistorial();
-  hist.unshift(row);
+  const filas = Object.entries(porSistema).map(([sistemaId, s]) => {
+    const sistema = CG_SISTEMAS[sistemaId];
+    const row = {
+      id: uuid(), fecha: hoy, ingenio, sistema: sistemaId, sistemaLabel: sistema.label,
+      lubricante: cgLubricanteSistema(sistemaId), medida: '—', unidad: 'cm', modo: 'balance',
+      existenciaKg: null,
+      gastoKg: Math.round(s.kg * 10) / 10, dias: s.dias,
+      kgDia: Math.round((s.kg / s.dias) * 10) / 10,
+      nota: s.partes.join(' · '), sincronizado: false, createdAt: new Date().toISOString(),
+    };
+    hist.unshift(row);
+    cgSincronizar(row, sistema).catch(() => {});
+    return { sistemaId, sistema, s, row };
+  });
   cgGuardarHistorial(hist);
   cgPintarHistorial();
-  cgSincronizar(row, sistema).catch(() => {});
-  return row;
+
+  /* Cotejo contra el reporte a mano y dato canónico único: la misma
+   * cifra queda en Consumo del día y en Registro del día (de ahí sale
+   * captures y lo que lee Hoy). Si hay discrepancia se pregunta. */
+  const calculados = {};
+  filas.forEach((f) => { calculados[f.sistemaId] = Math.round((f.s.kg / f.s.dias) * 10) / 10; });
+  const canonico = await cgCotejarYGuardar(ingenio, hoy, calculados);
+  const puestoEnRD = cgAplicarCanonicoRD(canonico);
+  const poner = (id, valor) => { const el = $(id); if (el && valor !== undefined) el.value = valor; };
+  detalle.forEach((d) => {
+    const mapa = { trasvase: 'rd-med-trasvase', coronas: 'rd-med-coronas', farval1: 'rd-med-farval1', farval2: 'rd-med-farval2' };
+    if (mapa[d.medida.id]) poner(mapa[d.medida.id], d.valorHoy);
+  });
+
+  $('cg-resultado').innerHTML = `<div class="notice info"><strong>Consumo guardado · ${esc(ingenio)} · ${esc(hoy)}</strong><br>
+    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg</strong> en ${f.s.dias} día(s) (<strong>${(f.s.kg / f.s.dias).toFixed(1)} kg/día</strong>)${cgParametroHtml(ingenio, f.sistemaId, f.s.kg / f.s.dias, semanaIngenio)}`).join('')}
+    <br><span class="muted small">${canonico.estado === 'cotejado' ? 'Cotejado: coincide con el reporte a mano. '
+      : canonico.estado === 'sin-reporte' ? 'Sin reporte a mano todavía para cotejar; al llegar se coteja solo. '
+      : 'Discrepancia anotada: quedó la cifra elegida. '}${puestoEnRD
+      ? 'La misma cifra quedó en Registro del día; al guardarlo se refleja en Hoy.'
+      : 'Registro del día está en otro ingenio/fecha, no se pisó; la cifra canónica quedó guardada para este ingenio.'}</span></div>`;
 }
+
 /* Sincroniza a tank_logs (tabla existente) si hay sesión e ingenio en BD.
  * delta_cm codifica el gasto: vacuum_start - vacuum_end = gasto/factor. */
 async function cgSincronizar(row, sistema) {
@@ -384,18 +727,20 @@ async function cgSincronizar(row, sistema) {
       const found = hist.find((r) => r.id === row.id);
       if (found) { found.sincronizado = true; cgGuardarHistorial(hist); cgPintarHistorial(); }
     }
-  } catch (e) { /* queda local, se reintenta en la próxima captura */ }
+  } catch (e) { /* queda local */ }
 }
 function cgPintarHistorial() {
   const el = $('cg-historial'); if (!el) return;
-  const hist = cgHistorial().slice(0, 20);
+  const hist = (typeof filtrarPorIngenio === 'function'
+    ? filtrarPorIngenio(cgHistorial(), (r) => r.ingenio, null)
+    : cgHistorial()).slice(0, 20);
   el.innerHTML = hist.length ? hist.map((r) => `<div class="list-item">
     <strong>${esc(r.fecha)}</strong> · ${esc(r.ingenio)} · ${esc(r.sistemaLabel)}
-    <div class="muted small">Medida ${r.medida} ${esc(r.unidad)} (${esc(r.modo)}) · Quedan ${r.existenciaKg} kg
-    ${r.gastoKg === null ? '· Primera lectura' : `· <strong>Gasto ${r.gastoKg} kg en ${r.dias} día(s) (${r.kgDia} kg/día)</strong>`}
+    <div class="muted small">${r.gastoKg === null || r.gastoKg === undefined ? 'Primera lectura'
+      : `<strong>Gasto ${r.gastoKg} kg en ${r.dias} día(s) (${r.kgDia} kg/día)</strong>`}
     ${r.sincronizado ? '· <span class="badge ok">subido</span>' : '· <span class="badge warn">en el teléfono</span>'}</div>
     ${r.nota ? `<div class="muted small">${esc(r.nota)}</div>` : ''}</div>`).join('')
-    : 'Aún no hay lecturas guiadas.';
+    : 'Aún no hay lecturas de consumo.';
 }
 
 /* ================= Fotos de reportes ================= */
@@ -477,10 +822,31 @@ async function frPintarLista() {
 (function initModulos() {
   const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: ingenioKey(i) }));
   fillSelect($('cg-ingenio'), ingItems, 'Elige el ingenio');
-  cgPintarPref();
+  cgPintarCampos();
   cgPintarHistorial();
-  $('cg-iniciar').addEventListener('click', () => cgCaptura().catch((e) => showErr('Consumo guiado: ' + (e.message || e))));
-  $('cg-cambiar-pref').addEventListener('click', async () => { await cgPreguntarPreferencia(); cgPintarPref(); });
+  cgCargarPrefsPerfil().catch(() => {});
+  cgAplicarLubricantes();
+  $('cg-ingenio').addEventListener('change', () => { cgAplicarLubricantes(); cgPintarCampos(); });
+  $('cg-con-ayer').addEventListener('change', cgPintarCampos);
+  $('cg-cambiar-forma').addEventListener('click', () => cgCambiarFormaDeMedir().catch((e) => showErr('Forma de medir: ' + (e.message || e))));
+  $('cg-calcular').addEventListener('click', () => cgCalcularYGuardar().catch((e) => showErr('Consumo del día: ' + (e.message || e))));
+  /* Primera vez que toca cada medida: preguntar vacío/nivel y cm/pulgadas. */
+  CG_MEDIDAS.forEach((medida) => {
+    ['cg-hoy-' + medida.id, 'cg-ayer-' + medida.id].forEach((id) => {
+      const input = $(id);
+      if (input) input.addEventListener('focus', () => cgAsegurarPref(medida, input));
+    });
+  });
+  /* Al entrar a la pestaña (ya con sesión) refrescar usuario/ingenio. */
+  document.querySelectorAll('#nav button[data-view="consumo-guiado"]').forEach((b) =>
+    b.addEventListener('click', () => { cgPintarCampos(); cgCargarPrefsPerfil().catch(() => {}); }));
+  document.querySelectorAll('#nav button[data-view="registro-dia"]').forEach((b) =>
+    b.addEventListener('click', () => cgPintarCotejoRD()));
+  ['reg-ingenio', 'reg-fecha'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('change', () => cgPintarCotejoRD());
+  });
+  cgPintarCotejoRD();
 
   window.addEventListener('online', () => frSubirPendientes(true).catch(() => {}));
 })();

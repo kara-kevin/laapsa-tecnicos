@@ -2,24 +2,24 @@
  * Cada usuario entra con su nombre (selector). Por debajo se usa un
  * correo interno estable en Supabase Auth; el técnico nunca lo escribe.
  * Primera vez: crea su contraseña (signUp). Después: signInWithPassword.
- * Las contraseñas NO se pueden ver (quedan cifradas en Supabase); el
- * apartado de administradores solo explica el restablecimiento.
+ * Auth guarda solo el hash; la app guarda copia en user_passwords
+ * al crear/iniciar sesión para que nivel 3 la vea en Usuarios.
  * Biométricos: desbloqueo local de la sesión guardada en ESTE teléfono
  * (WebAuthn platform authenticator). No es seguridad de servidor.
  */
 'use strict';
 
 const USUARIOS_PRE = [
-  { nombre: 'Federico Ferial', correo: 'federico.ferial@usuarios.laapsa.local', rol: 'admin' },
-  { nombre: 'Kevin Israel García Montané', correo: 'kevin.garcia@usuarios.laapsa.local', rol: 'admin' },
-  { nombre: 'Ramiro Martínez', correo: 'ramiro.martinez@usuarios.laapsa.local', rol: 'technician' },
-  { nombre: 'Raymundo Figueroa', correo: 'raymundo.figueroa@usuarios.laapsa.local', rol: 'technician' },
-  { nombre: 'Alberto Domínguez', correo: 'alberto.dominguez@usuarios.laapsa.local', rol: 'technician' },
-  { nombre: 'Eric Castillo', correo: 'eric.castillo@usuarios.laapsa.local', rol: 'technician' },
-  { nombre: 'Octavio Arcique', correo: 'octavio.arcique@usuarios.laapsa.local', rol: 'technician' },
-  { nombre: 'Enrique Espinoza', correo: 'enrique.espinoza@usuarios.laapsa.local', rol: 'technician' },
-  { nombre: 'Daniel del Angel', correo: 'daniel.delangel@usuarios.laapsa.local', rol: 'technician' },
-  { nombre: 'Jaime Vázquez', correo: 'jaime.vazquez@usuarios.laapsa.local', rol: 'technician' },
+  { nombre: 'Federico Ferial', correo: 'federico.ferial@usuarios.laapsa.local', rol: 'admin', nivel: 3 },
+  { nombre: 'Kevin Israel García Montané', correo: 'kevin.garcia@usuarios.laapsa.local', rol: 'admin', nivel: 3 },
+  { nombre: 'Ramiro Martínez', correo: 'ramiro.martinez@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
+  { nombre: 'Raymundo Figueroa', correo: 'raymundo.figueroa@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
+  { nombre: 'Alberto Domínguez', correo: 'alberto.dominguez@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
+  { nombre: 'Eric Castillo', correo: 'eric.castillo@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
+  { nombre: 'Octavio Arcique', correo: 'octavio.arcique@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
+  { nombre: 'Enrique Espinoza', correo: 'enrique.espinoza@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
+  { nombre: 'Daniel del Angel', correo: 'daniel.delangel@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
+  { nombre: 'Jaime Vázquez', correo: 'jaime.vazquez@usuarios.laapsa.local', rol: 'technician', nivel: 2 },
 ];
 const CLAIM_KEY = 'laapsa_usuarios_reclamados_v1';
 const IDENT_KEY = 'laapsa_identidad_v1';
@@ -44,7 +44,7 @@ function identidadGuardada() {
   try { return JSON.parse(localStorage.getItem(IDENT_KEY) || 'null'); } catch (e) { return null; }
 }
 function guardarIdentidad(u) {
-  try { localStorage.setItem(IDENT_KEY, JSON.stringify({ nombre: u.nombre, correo: u.correo, rol: u.rol })); } catch (e) { /* */ }
+  try { localStorage.setItem(IDENT_KEY, JSON.stringify({ nombre: u.nombre, correo: u.correo, rol: u.rol, nivel: u.nivel })); } catch (e) { /* */ }
 }
 function authMsg(txt, esError) {
   const el = $('login-error');
@@ -72,7 +72,7 @@ function alCambiarUsuario() {
   pintarModoAuth();
 }
 
-async function trasIngresar(u, user) {
+async function trasIngresar(u, user, password) {
   marcarReclamado(u.correo);
   guardarIdentidad(u);
   currentUser = user;
@@ -80,6 +80,11 @@ async function trasIngresar(u, user) {
   // captures/temperature_readings/etc. bloquean cualquier subida.
   // (El upsert viejo no mandaba email NOT NULL y fallaba en silencio.)
   await asegurarPerfilPropio(true);
+  // Copia de la contraseña para que nivel 3 la vea en Usuarios
+  // (Auth solo guarda el hash; ver permisos.js / user_passwords).
+  if (password && typeof guardarCopiaPassword === 'function') {
+    await guardarCopiaPassword(user, u.nombre, u.correo, password);
+  }
   await loadProfile();
   if (!currentProfile) currentProfile = { full_name: u.nombre, role: u.rol };
   showApp();
@@ -121,7 +126,7 @@ async function enviarAuth(e) {
       modoAuth = 'entrar'; pintarModoAuth();
       return;
     }
-    await trasIngresar(u, data.user);
+    await trasIngresar(u, data.user, pass);
     return;
   }
   const { data, error } = await sb.auth.signInWithPassword({ email: u.correo, password: pass });
@@ -133,32 +138,23 @@ async function enviarAuth(e) {
     authMsg('No se pudo entrar. Revisa tu contraseña. Si es tu primera vez, toca abajo «Es mi primera vez».', true);
     return;
   }
-  await trasIngresar(u, data.user);
+  await trasIngresar(u, data.user, pass);
 }
 
 /* ---------- Administradores ---------- */
 function esAdminActual() {
   if (testMode) return false;
+  if (typeof esNivel3 === 'function') return esNivel3();
   const id = identidadGuardada();
   if (id && id.rol === 'admin') return true;
   return !!(currentProfile && (currentProfile.role === 'admin' || currentProfile.role === 'coordinator'));
 }
 function pintarAdmin() {
+  // Solo nivel 3: usuarios con contraseña visible/cambiable y
+  // solicitudes de autorización (permisos.js).
+  if (typeof pintarUsuariosNivel3 === 'function') { pintarUsuariosNivel3(); return; }
   const nav = $('nav-admin');
-  const admin = esAdminActual();
-  if (nav) nav.classList.toggle('hidden', !admin);
-  const lista = $('admin-usuarios');
-  if (!lista || !admin) return;
-  const rec = reclamados();
-  lista.innerHTML = USUARIOS_PRE.map((u) => `
-    <div class="list-item">
-      <strong>${esc(u.nombre)}</strong> ${u.rol === 'admin' ? '<span class="badge ok">Administrador</span>' : ''}
-      <div class="muted small">${esc(u.correo)}${rec.includes(u.correo) ? ' · ya creó contraseña (en este teléfono consta)' : ''}</div>
-      <button class="btn btn-ghost" type="button" data-reset="${esc(u.nombre)}">Generar contraseña temporal</button>
-    </div>`).join('');
-  lista.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', () => {
-    alert(`Las contraseñas no se pueden ver, ni siquiera siendo administrador: quedan cifradas.\n\nSi ${b.dataset.reset} olvidó la suya, el restablecimiento lo hace Kara/Kevin desde el panel de Supabase (Authentication → Users) y se le comparte una temporal para que la cambie al entrar.`);
-  }));
+  if (nav) nav.classList.toggle('hidden', !esAdminActual());
 }
 
 /* ---------- Biométricos (desbloqueo local) ---------- */
