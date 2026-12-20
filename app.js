@@ -1544,12 +1544,232 @@ async function doCheckin(type) {
   // 10-user rollout each technician logs in with their own account,
   // so user_id matches the person in the dropdown.
   await saveQueued('checkins', row);
-  st.textContent = `${type === 'entrada' ? 'Entrada' : 'Salida'} registrada: ${tech} · ${now.toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })} · ${place} (±${Math.round(gps.accuracy)} m)`;
+  const rutaMsg = type === 'entrada' ? startRoute(tech) : await stopRoute();
+  st.textContent = `${type === 'entrada' ? 'Entrada' : 'Salida'} registrada: ${tech} · ${now.toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })} · ${place} (±${Math.round(gps.accuracy)} m)` + rutaMsg;
   $('chk-last').textContent = st.textContent;
   await loadChecador();
 }
 $('chk-entrada').addEventListener('click', () => doCheckin('entrada'));
 $('chk-salida').addEventListener('click', () => doCheckin('salida'));
+
+
+/* ---------- Recorrido GPS (entrada -> salida) ----------
+ * Con la APK (puente nativo window.LAAPSAGPS) el recorrido sigue en
+ * segundo plano aunque se apague la pantalla: el servicio nativo
+ * guarda los puntos en el teléfono y la web los drena y sube a
+ * route_points al checar salida, al abrir la app o al volver a
+ * primer plano. Sin APK (navegador/PWA) se usa watchPosition como
+ * respaldo: solo registra mientras la app está abierta.
+ * Los puntos pendientes viven en localStorage (cola propia, no el
+ * outbox) para que una tabla route_points aún no creada no bloquee
+ * la subida del resto de registros. */
+const ROUTE_PENDING_KEY = 'laapsa_route_pending_v1';
+const ROUTE_ACTIVE_KEY = 'laapsa_route_active_v1';
+let routeWatchId = null;
+let routeLastPoint = null;
+
+function routePending() {
+  try { const r = JSON.parse(localStorage.getItem(ROUTE_PENDING_KEY) || '[]'); return Array.isArray(r) ? r : []; }
+  catch (e) { return []; }
+}
+function routeSavePending(rows) {
+  try { localStorage.setItem(ROUTE_PENDING_KEY, JSON.stringify(rows.slice(-20000))); return true; }
+  catch (e) { return false; }
+}
+function routeActive() {
+  try { return JSON.parse(localStorage.getItem(ROUTE_ACTIVE_KEY) || 'null'); } catch (e) { return null; }
+}
+function haversineM(a, b) {
+  const R = 6371000, rad = (d) => d * Math.PI / 180;
+  const dLat = rad(b.latitude - a.latitude), dLng = rad(b.longitude - a.longitude);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function routeAddPoint(p) {
+  const rows = routePending();
+  rows.push(p);
+  routeSavePending(rows);
+  routeLastPoint = p;
+}
+/* Drena la cola nativa (si hay APK) a la cola local. Devuelve cuántos entraron. */
+function routeDrainNative() {
+  if (!window.LAAPSAGPS || typeof window.LAAPSAGPS.drainPoints !== 'function') return 0;
+  let pts = [];
+  try { pts = JSON.parse(window.LAAPSAGPS.drainPoints() || '[]'); } catch (e) { return 0; }
+  if (!Array.isArray(pts) || !pts.length) return 0;
+  const rows = routePending();
+  for (const p of pts) {
+    rows.push({
+      user_id: currentUser ? currentUser.id : null,
+      tecnico: p.tecnico || '',
+      session_id: p.session_id || '',
+      latitude: p.lat, longitude: p.lng,
+      accuracy_m: (p.accuracy == null ? null : p.accuracy),
+      speed_mps: (p.speed == null ? null : p.speed),
+      recorded_at: new Date(p.timestamp).toISOString(),
+    });
+  }
+  routeSavePending(rows);
+  return pts.length;
+}
+/* Sube los puntos pendientes a route_points en lotes. Si falla
+ * (sin internet, sin sesión o tabla aún no creada) quedan en el
+ * teléfono y se reintenta al abrir/volver a la app. */
+let routeSyncing = false;
+async function syncRoutePoints() {
+  routeDrainNative();
+  if (routeSyncing || testMode || !currentUser || !navigator.onLine) return 0;
+  let rows = routePending().filter((r) => r.user_id || currentUser);
+  if (!rows.length) return 0;
+  routeSyncing = true;
+  let subidos = 0;
+  try {
+    rows = rows.map((r) => ({ ...r, user_id: r.user_id || currentUser.id }));
+    for (let i = 0; i < rows.length; i += 500) {
+      const lote = rows.slice(i, i + 500);
+      const { error } = await sb.from('route_points').insert(lote);
+      if (error) throw error;
+      subidos += lote.length;
+      routeSavePending(routePending().slice(lote.length));
+    }
+  } catch (e) {
+    console.warn('Recorrido: no se pudo subir (queda en el teléfono):', e.message || e);
+  } finally { routeSyncing = false; }
+  return subidos;
+}
+function routeStartWatch(sessionId, tech) {
+  if (!navigator.geolocation || routeWatchId !== null) return false;
+  routeWatchId = navigator.geolocation.watchPosition((pos) => {
+    const p = {
+      user_id: currentUser ? currentUser.id : null,
+      tecnico: tech, session_id: sessionId,
+      latitude: pos.coords.latitude, longitude: pos.coords.longitude,
+      accuracy_m: pos.coords.accuracy,
+      speed_mps: (pos.coords.speed == null ? null : pos.coords.speed),
+      recorded_at: new Date(pos.timestamp).toISOString(),
+    };
+    // Un punto cada ~30 s o 15 m, lo que ocurra primero.
+    if (routeLastPoint && routeLastPoint.session_id === sessionId) {
+      const dt = (Date.parse(p.recorded_at) - Date.parse(routeLastPoint.recorded_at)) / 1000;
+      if (dt < 30 && haversineM(routeLastPoint, p) < 15) return;
+    }
+    routeAddPoint(p);
+  }, (e) => console.warn('Recorrido GPS:', e.message), { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  return true;
+}
+function routeStopWatch() {
+  if (routeWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(routeWatchId);
+  routeWatchId = null;
+}
+/* Al checar entrada: arranca el recorrido. Devuelve texto para el aviso. */
+function startRoute(tech) {
+  const sessionId = `${todayMX()}-${Date.now()}`;
+  try { localStorage.setItem(ROUTE_ACTIVE_KEY, JSON.stringify({ sessionId, tech, startedAt: new Date().toISOString() })); } catch (e) { /* */ }
+  routeLastPoint = null;
+  if (window.LAAPSAGPS && typeof window.LAAPSAGPS.start === 'function') {
+    let ok = false;
+    try { ok = !!window.LAAPSAGPS.start(sessionId, tech); } catch (e) { ok = false; }
+    if (ok) return ' Recorrido GPS iniciado (sigue aunque se apague la pantalla).';
+    routeStartWatch(sessionId, tech);
+    return ' ⚠️ La app no tiene permiso de ubicación para el recorrido en segundo plano; se registra solo con la app abierta. Revisa los permisos de ubicación («Permitir todo el tiempo»).';
+  }
+  routeStartWatch(sessionId, tech);
+  return ' Recorrido GPS iniciado (en navegador/PWA solo con la app abierta; con la APK sigue con pantalla apagada).';
+}
+/* Al checar salida: detiene, drena y sube. Devuelve texto para el aviso. */
+async function stopRoute() {
+  const activa = routeActive();
+  if (window.LAAPSAGPS && typeof window.LAAPSAGPS.stop === 'function') {
+    try { window.LAAPSAGPS.stop(); } catch (e) { /* */ }
+  }
+  routeStopWatch();
+  try { localStorage.removeItem(ROUTE_ACTIVE_KEY); } catch (e) { /* */ }
+  const drenados = routeDrainNative();
+  const subidos = await syncRoutePoints();
+  const pendientes = routePending().length;
+  if (!activa && !drenados && !subidos && !pendientes) return '';
+  return ` Recorrido detenido: ${subidos} punto(s) subido(s)${pendientes ? `, ${pendientes} pendiente(s) en el teléfono (se suben solos al volver la conexión)` : ''}.`;
+}
+/* Si la app se reabre a media jornada, retoma el respaldo watchPosition
+ * (con APK el servicio nativo nunca se detuvo) y drena/subir pendientes. */
+function resumeRoute() {
+  const activa = routeActive();
+  if (activa && !(window.LAAPSAGPS && window.LAAPSAGPS.isTracking && window.LAAPSAGPS.isTracking())) {
+    if (!window.LAAPSAGPS) routeStartWatch(activa.sessionId, activa.tech);
+  }
+  syncRoutePoints();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeRoute(); });
+window.addEventListener('online', () => syncRoutePoints());
+setTimeout(resumeRoute, 3000);
+
+async function loadRouteToday() {
+  const el = $('chk-recorrido');
+  if (!el) return;
+  routeDrainNative();
+  const today = todayMX();
+  const isToday = (r) => new Date(r.recorded_at).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) === today;
+  let rows = [];
+  let tablaFalta = false;
+  if (!testMode && currentUser) {
+    try {
+      const [y, m, d] = today.split('-').map(Number);
+      const desde = new Date(Date.UTC(y, m - 1, d, 6, 0, 0)).toISOString(); // 00:00 America/Mexico_City (UTC-6)
+      const { data, error } = await sb.from('route_points')
+        .select('tecnico,session_id,latitude,longitude,accuracy_m,speed_mps,recorded_at')
+        .gte('recorded_at', desde).order('recorded_at', { ascending: true }).limit(10000);
+      if (error) throw error;
+      rows = data || [];
+    } catch (e) {
+      tablaFalta = true;
+      console.warn('Recorrido: route_points no disponible:', e.message || e);
+    }
+  }
+  // Sumar pendientes locales de hoy (aún sin subir) sin duplicar.
+  const vistos = new Set(rows.map((r) => `${r.session_id}|${r.recorded_at}|${r.latitude}|${r.longitude}`));
+  for (const p of routePending().filter(isToday)) {
+    const k = `${p.session_id}|${p.recorded_at}|${p.latitude}|${p.longitude}`;
+    if (!vistos.has(k)) { rows.push({ ...p, _pending: true }); vistos.add(k); }
+  }
+  rows.sort((a, b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at));
+  if (!rows.length) {
+    el.innerHTML = tablaFalta
+      ? 'El recorrido se está guardando en el teléfono; falta activar la tabla de recorridos en Supabase para verlo aquí.'
+      : 'Sin recorrido registrado hoy. Al checar entrada empieza a registrarse.';
+    return;
+  }
+  const porTecnico = new Map();
+  for (const r of rows) {
+    const t = r.tecnico || 'Sin nombre';
+    if (!porTecnico.has(t)) porTecnico.set(t, []);
+    porTecnico.get(t).push(r);
+  }
+  const hora = (iso) => new Date(iso).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit' });
+  el.innerHTML = [...porTecnico.entries()].map(([tech, pts]) => {
+    let distM = 0;
+    for (let i = 1; i < pts.length; i++) distM += haversineM(pts[i - 1], pts[i]);
+    const lats = pts.map((p) => Number(p.latitude)), lngs = pts.map((p) => Number(p.longitude));
+    const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+    const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+    const kx = Math.cos((minLat + maxLat) / 2 * Math.PI / 180) || 1;
+    const W = 300, H = 160, PAD = 10;
+    const sx = (maxLng - minLng) * kx || 1e-9, sy = (maxLat - minLat) || 1e-9;
+    const escala = Math.min((W - 2 * PAD) / sx, (H - 2 * PAD) / sy);
+    const xy = pts.map((p) => [
+      (PAD + ((Number(p.longitude) - minLng) * kx) * escala).toFixed(1),
+      (H - PAD - (Number(p.latitude) - minLat) * escala).toFixed(1),
+    ]);
+    const ultimo = pts[pts.length - 1];
+    const osm = `https://www.openstreetmap.org/?mlat=${ultimo.latitude}&mlon=${ultimo.longitude}#map=16/${ultimo.latitude}/${ultimo.longitude}`;
+    return `<div class="list-item"><strong>${esc(tech)}</strong> · ${pts.length} punto(s) · ${(distM / 1000).toFixed(2)} km · ${hora(pts[0].recorded_at)} → ${hora(ultimo.recorded_at)}${pts.some((p) => p._pending) ? ' · <span class="badge warn">con puntos pendientes de subir</span>' : ''}
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block;margin:6px 0;background:#eef3f8;border-radius:8px" role="img" aria-label="Trazo del recorrido de ${esc(tech)}">
+        ${pts.length > 1 ? `<polyline points="${xy.map((c) => c.join(',')).join(' ')}" fill="none" stroke="#003E7E" stroke-width="2.5" stroke-linejoin="round"/>` : ''}
+        <circle cx="${xy[0][0]}" cy="${xy[0][1]}" r="4" fill="#1a7f37"/>
+        <circle cx="${xy[xy.length - 1][0]}" cy="${xy[xy.length - 1][1]}" r="4" fill="#c0392b"/>
+      </svg>
+      <div class="muted small">Último punto ${hora(ultimo.recorded_at)} · <a href="${osm}" target="_blank" rel="noopener">Ver en OpenStreetMap</a></div></div>`;
+  }).join('') + (tablaFalta ? '<p class="muted small">Mostrando solo puntos guardados en este teléfono; falta activar la tabla de recorridos en Supabase.</p>' : '');
+}
 
 async function fetchAllCheckins() {
   // Paginate (range) so Historial is the whole zafra, not a 200-row cap.
@@ -1579,7 +1799,9 @@ async function loadChecador() {
     }).join('') : 'Nadie ha checado hoy aún.';
     $('chk-hoy').innerHTML = renderDay(all.filter(isToday));
     $('chk-historial').innerHTML = `<p class="muted">Total de chequeos en la zafra: <strong>${all.length}</strong></p>` + renderDay(all.slice(0, 200));
+    await loadRouteToday();
   } catch (e) {
+    loadRouteToday();
     $('chk-hoy').textContent = 'No se pudo cargar: ' + (e.message || e);
     $('chk-historial').textContent = 'Historial no disponible hasta aplicar el esquema en Supabase.';
   }
