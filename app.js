@@ -1302,10 +1302,9 @@ function subscribeRealtime() {
 /* ---------- Anomalías / Registro de hallazgos (FOR-024) ----------
    Sin fecha de compromiso (Kevin, 19/12/2026). El listado es el
    registro completo de hallazgos: No. | Fecha de inicio | Hallazgo |
-   Evidencia fotográfica del hallazgo | A quién se reportó | Evidencia
-   fotográfica del reporte | Fecha de cierre | Evidencia del cierre. */
+   Evidencia fotográfica del hallazgo | A quién se reportó |
+   Fecha de cierre | Evidencia del cierre. */
 let anomalyPhotoBlob = null;
-let anomalyReportPhotoBlob = null;
 function anBinderFoto(inputIds, previewId, setBlob) {
   const elegir = async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -1319,7 +1318,6 @@ function anBinderFoto(inputIds, previewId, setBlob) {
   inputIds.forEach((id) => { const el = $(id); if (el) el.addEventListener('change', elegir); });
 }
 anBinderFoto(['an-foto', 'an-foto-galeria'], 'an-foto-preview', (b) => { anomalyPhotoBlob = b; });
-anBinderFoto(['an-foto-reporte', 'an-foto-reporte-galeria'], 'an-foto-reporte-preview', (b) => { anomalyReportPhotoBlob = b; });
 async function compressImage(file) {
   // Downscale to max 1280 px, JPEG ~0.8 — keeps the 1 GB Storage budget usable.
   try {
@@ -1332,9 +1330,9 @@ async function compressImage(file) {
   } catch (e) { return file; }
 }
 
-/* Fotos extra (evidencia del reporte / del cierre): suben directo al
-   bucket anomaly-photos y se enlazan en report_photo_path /
-   closure_photo_path. Si no hay sesión/internet, o la fila aún no
+/* Foto extra (evidencia del cierre): sube directo al
+   bucket anomaly-photos y se enlaza en closure_photo_path.
+   Si no hay sesión/internet, o la fila aún no
    existe en el servidor, el blob queda en localStorage (base64) como
    pendiente y se reintenta al cargar anomalías o volver internet,
    sin perder el registro principal. */
@@ -1358,8 +1356,7 @@ async function dataURLToBlob(dataUrl) {
   return res.blob();
 }
 async function anSubirYEnlazarFotoExtra(key, matchField, tipo, blob) {
-  // tipo: 'reporte' | 'cierre'
-  const col = tipo === 'reporte' ? 'report_photo_path' : 'closure_photo_path';
+  const col = 'closure_photo_path';
   const path = `anomalies/${key}-${tipo}.jpg`;
   const { error: upErr } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: true });
   if (upErr) throw upErr;
@@ -1382,8 +1379,8 @@ async function anFotoExtra(key, matchField, tipo, blob) {
 }
 async function anReintentarFotosExtra() {
   if (testMode || !currentUser || !navigator.onLine) return;
-  const pendientes = anFotosPendientes();
-  if (!pendientes.length) return;
+  const pendientes = anFotosPendientes().filter((p) => p.tipo === 'cierre');
+  if (!pendientes.length) { anGuardarFotosPendientes([]); return; }
   const quedan = [];
   for (const p of pendientes) {
     try {
@@ -1442,7 +1439,6 @@ function anRenderHallazgos(list, rows) {
       ${a.description ? `<div>${esc(a.description)}</div>` : ''}
       ${anFotoHtml('Evidencia fotográfica del hallazgo', a.photo_path, a._fotoHallazgoLocal)}
       <div class="muted small">A quién se reportó: ${esc(a.responsible || '—')}</div>
-      ${anFotoHtml('Evidencia fotográfica del reporte', a.report_photo_path, a._fotoReporteLocal)}
       <div class="muted small">Fecha de cierre: ${a.status === 'cerrada' ? esc(a.closure_date || '—') : 'Abierta'}${a.closure_notes ? ' · ' + esc(a.closure_notes) : ''}</div>
       ${anFotoHtml('Evidencia fotográfica del cierre', a.closure_photo_path, a._fotoCierreLocal)}
       ${a.status !== 'cerrada' ? `
@@ -1496,15 +1492,8 @@ $('anomalia-form').addEventListener('submit', async (e) => {
   };
   if (testMode) row.ingenio_local_nombre = sel; // solo local, nunca se sincroniza
   const item = await saveQueued('anomalies', row, anomalyPhotoBlob);
-  if (anomalyReportPhotoBlob) {
-    if (testMode) {
-      await outboxUpdate(item.id, { report_photo_local: await blobToDataURL(anomalyReportPhotoBlob) });
-    } else {
-      await anFotoExtra(row.client_uuid, 'client_uuid', 'reporte', anomalyReportPhotoBlob);
-    }
-  }
-  anomalyPhotoBlob = null; anomalyReportPhotoBlob = null;
-  $('an-foto-preview').classList.add('hidden'); $('an-foto-reporte-preview').classList.add('hidden');
+  anomalyPhotoBlob = null;
+  $('an-foto-preview').classList.add('hidden');
   e.target.reset(); $('an-fecha').value = todayMX();
   await loadAnomalias(); await updateSyncBar();
 });
@@ -1520,7 +1509,6 @@ async function loadAnomalias() {
     const rows = items.map((it) => ({
       ...it.payload, _localId: it.id, _closeKey: it.id, createdAt: it.createdAt,
       _fotoHallazgoLocal: it.photoBlob ? URL.createObjectURL(it.photoBlob) : null,
-      _fotoReporteLocal: it.payload.report_photo_local || null,
       _fotoCierreLocal: it.payload.closure_photo_local || null,
     }));
     anRenderHallazgos(list, rows);
@@ -1528,7 +1516,7 @@ async function loadAnomalias() {
   }
   try {
     await anReintentarFotosExtra().catch(() => {});
-    const cols = 'id,client_uuid,title,description,status,anomaly_date,ingenio_id,responsible,photo_path,report_photo_path,closure_date,closure_notes,closure_photo_path,created_at';
+    const cols = 'id,client_uuid,title,description,status,anomaly_date,ingenio_id,responsible,photo_path,closure_date,closure_notes,closure_photo_path,created_at';
     let { data, error } = await sb.from('anomalies').select(cols).order('anomaly_date', { ascending: true }).limit(500);
     if (error) {
       // Columnas nuevas aún no aplicadas en BD: listar sin ellas.
@@ -1539,7 +1527,6 @@ async function loadAnomalias() {
     }
     const rows = (data || []).map((a) => ({
       ...a, _closeKey: a.id,
-      _fotoReporteLocal: a.report_photo_path ? null : fotoPendienteLocal(a.client_uuid, 'reporte'),
       _fotoCierreLocal: a.closure_photo_path ? null : fotoPendienteLocal(a.id, 'cierre'),
     }));
     // Pendientes locales que aún no llegan al servidor: también son registro.
@@ -1549,7 +1536,6 @@ async function loadAnomalias() {
       rows.push({
         ...it.payload, _localId: it.id, _closeKey: it.id, _pendiente: true, createdAt: it.createdAt,
         _fotoHallazgoLocal: it.photoBlob ? URL.createObjectURL(it.photoBlob) : null,
-        _fotoReporteLocal: fotoPendienteLocal(it.payload.client_uuid, 'reporte'),
         _fotoCierreLocal: it.payload.closure_photo_local || null,
       });
     }
