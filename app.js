@@ -104,6 +104,66 @@ function parseIngenioKey(key) {
 function todayMX() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
 }
+/* Limpieza única pedida por Kevin 20/12/2026: su consumo de prueba
+ * Tres Valles 20/12/2026 (chumaceras 44, coronas 46.9 kg/día) ya se
+ * borró de Supabase, pero seguía en este teléfono (historial/canónico)
+ * y Hoy lo mostraba; además podía re-subirse como pendiente. Se quita
+ * solo esa coincidencia exacta de las copias locales, sin tocar otros
+ * ingenios, fechas, medidas previas ni configuración. */
+const LIMPIEZA_CONSUMO_PRUEBA = {
+  fecha: '2026-12-20', ingenio: 'tres valles',
+  valores: { chumaceras: 44, coronas: 46.9 },
+  ingenioId: '525100e5-b36d-4f89-93af-80f52e6b8b3a',
+};
+function esConsumoPruebaLocal(ingenio, fecha, sistema, valor) {
+  const esperado = LIMPIEZA_CONSUMO_PRUEBA.valores[normTexto(sistema)];
+  return fecha === LIMPIEZA_CONSUMO_PRUEBA.fecha &&
+    normTexto(ingenio) === LIMPIEZA_CONSUMO_PRUEBA.ingenio &&
+    esperado !== undefined && Math.abs(Number(valor) - esperado) < 0.001;
+}
+(function limpiarConsumoPruebaLocalStorage() {
+  const leer = (k, alt) => {
+    try { return JSON.parse(localStorage.getItem(k) || alt); } catch (e) { return JSON.parse(alt); }
+  };
+  const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* */ } };
+  const hist = leer('laapsa_consumo_guiado_v1', '[]');
+  if (Array.isArray(hist)) {
+    guardar('laapsa_consumo_guiado_v1', hist.filter((r) => !r ||
+      !esConsumoPruebaLocal(r.ingenio, r.fecha, r.sistema, r.kgDia)));
+  }
+  const canon = leer('laapsa_consumo_canonico_v1', '{}');
+  if (canon && typeof canon === 'object' && !Array.isArray(canon)) {
+    Object.entries(canon).forEach(([clave, reg]) => {
+      if (!reg || reg.fecha !== LIMPIEZA_CONSUMO_PRUEBA.fecha ||
+          normTexto(reg.ingenio) !== LIMPIEZA_CONSUMO_PRUEBA.ingenio || !reg.sistemas) return;
+      Object.entries(reg.sistemas).forEach(([sistema, s]) => {
+        if (esConsumoPruebaLocal(reg.ingenio, reg.fecha, sistema, s && s.final)) {
+          delete reg.sistemas[sistema];
+        }
+      });
+      if (!Object.keys(reg.sistemas).length) delete canon[clave];
+    });
+    guardar('laapsa_consumo_canonico_v1', canon);
+  }
+  /* Registro del día local: solo se retiran las cifras de consumo de
+   * esa prueba; el resto del registro (si existe) se conserva. */
+  const limpiarRegistro = (r) => {
+    if (!r || r.capture_date !== LIMPIEZA_CONSUMO_PRUEBA.fecha ||
+        normTexto(r.ingenio) !== LIMPIEZA_CONSUMO_PRUEBA.ingenio) return r;
+    const copia = { ...r };
+    if (esConsumoPruebaLocal(r.ingenio, r.capture_date, 'chumaceras', r.consumption_day_kg)) {
+      copia.consumption_day_kg = null;
+    }
+    if (typeof copia.notes === 'string') {
+      copia.notes = copia.notes
+        .replace(/consumo chumaceras\s*44(?:[.,]0)?\s*kg,\s*coronas\s*46[.,]9\s*kg/i,
+          'consumo chumaceras — kg, coronas — kg');
+    }
+    return copia;
+  };
+  const registros = leer('laapsa_registros_locales_v1', '[]');
+  if (Array.isArray(registros)) guardar('laapsa_registros_locales_v1', registros.map(limpiarRegistro));
+})();
 function uuid() {
   return (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
     const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
@@ -210,6 +270,26 @@ async function outboxAll() {
   });
 }
 async function outboxRemove(id) { await idb('outbox', 'readwrite', (s) => s.delete(id)); }
+/* La misma limpieza única en la cola offline: que el consumo de
+ * prueba no se re-suba a tank_logs/captures al volver internet. */
+const limpiezaConsumoPruebaOutbox = (async () => {
+  try {
+    const items = await outboxAll();
+    for (const item of items) {
+      const p = item.payload || {};
+      const esTank = item.table === 'tank_logs' &&
+        p.log_date === LIMPIEZA_CONSUMO_PRUEBA.fecha &&
+        p.ingenio_id === LIMPIEZA_CONSUMO_PRUEBA.ingenioId &&
+        esConsumoPruebaLocal('Tres Valles', p.log_date, p.circuit, p.consumption_24h_kg);
+      const esCapture = item.table === 'captures' &&
+        p.capture_date === LIMPIEZA_CONSUMO_PRUEBA.fecha &&
+        p.ingenio_id === LIMPIEZA_CONSUMO_PRUEBA.ingenioId &&
+        esConsumoPruebaLocal('Tres Valles', p.capture_date, 'chumaceras', p.consumption_day_kg) &&
+        /coronas\s*46[.,]9\s*kg/i.test(p.notes || '');
+      if (esTank || esCapture) await outboxRemove(item.id);
+    }
+  } catch (e) { /* sin IndexedDB: localStorage ya quedó limpio */ }
+})();
 async function outboxCount() { return (await outboxAll()).length; }
 /* Local rows (test mode + pending queue): the full outbox entries for a table. */
 async function localRows(table) {
@@ -334,6 +414,7 @@ async function flushOutbox() {
   if (flushing) { resumen.pendientes = await outboxCount().catch(() => 0); resumen.error = 'Ya se está subiendo.'; return resumen; }
   flushing = true;
   try {
+    await limpiezaConsumoPruebaOutbox;
     // Si la lista de ingenios no cargó al abrir (red/RLS), reintentar
     // ahora: sin ella ningún pendiente con ingenio_id nulo se repara.
     if (!ingeniosFromDb) await loadReferenceData();
@@ -1013,6 +1094,7 @@ async function loadConsumosHoy() {
     };
   };
   try {
+    await limpiezaConsumoPruebaOutbox;
     /* Reintentar subir consumos pendientes de Consumo del día para
      * que tank_logs (fuente compartida) quede al día antes de leer. */
     if (typeof cgSincronizarPendientes === 'function') {
