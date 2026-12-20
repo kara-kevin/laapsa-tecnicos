@@ -550,6 +550,7 @@ function showView(name) {
   if (name === 'consumos') loadConsumos();
   if (name === 'reporte') loadReporte();
   if (name === 'checador') loadChecador();
+  if (name === 'reportes-fisicos') loadReportesFisicos();
 }
 document.querySelectorAll('#nav button[data-view]').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
 
@@ -1714,7 +1715,7 @@ function esAdminChecador() {
 }
 function aplicarVisibilidadChecador() {
   const admin = esAdminChecador();
-  for (const id of ['chk-card-recorrido', 'chk-card-hoy', 'chk-card-historial']) {
+  for (const id of ['chk-card-recorrido', 'chk-card-hoy', 'chk-card-historial', 'nav-reportes-fisicos']) {
     const el = $(id); if (el) el.classList.toggle('hidden', !admin);
   }
   return admin;
@@ -1802,6 +1803,56 @@ async function fetchAllCheckins() {
   }
   return all;
 }
+
+/* ---------- Registro de reportes físicos (solo administradores) ----------
+   Las fotos que el técnico sube en Preregistro quedan en el bucket
+   report-photos y su registro en report_reviews; aquí se consultan. */
+let rfCache = [];
+async function loadReportesFisicos() {
+  const el = $('rf-lista'); if (!el) return;
+  if (!aplicarVisibilidadChecador()) { el.textContent = 'Solo administradores.'; return; }
+  el.textContent = 'Cargando reportes físicos…';
+  try {
+    const { data, error } = await sb.from('report_reviews')
+      .select('id,ingenio,fecha,tecnico,estado,foto_path,foto_path_p1,foto_path_p2,created_at')
+      .order('fecha', { ascending: false }).order('created_at', { ascending: false }).limit(300);
+    if (error) throw error;
+    rfCache = data || [];
+    await rfPintar();
+  } catch (e) {
+    el.textContent = 'No se pudo cargar el registro: ' + (e.message || e);
+  }
+}
+async function rfPintar() {
+  const el = $('rf-lista'); if (!el) return;
+  const q = (($('rf-buscar') || {}).value || '').trim().toLowerCase();
+  const rows = rfCache.filter((r) => !q || `${r.ingenio} ${r.tecnico} ${r.fecha}`.toLowerCase().includes(q));
+  if (!rows.length) { el.textContent = 'Aún no hay reportes físicos guardados.'; return; }
+  el.innerHTML = `<p class="muted">Total: <strong>${rows.length}</strong> reporte(s) físico(s)</p>` + rows.map((r, i) => `
+    <div class="list-item">
+      <strong>${esc(r.fecha)}</strong> · ${esc(r.ingenio)} · ${esc(r.tecnico || '')}
+      <span class="badge ${r.estado === 'revisada' || r.estado === 'guardada' ? 'ok' : 'warn'}">${esc(r.estado)}</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <span data-rf-foto="${i}-p1" class="muted small">Página 1…</span>
+        <span data-rf-foto="${i}-p2" class="muted small">Página 2…</span>
+      </div>
+    </div>`).join('');
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    for (const [suf, path] of [['p1', r.foto_path_p1 || r.foto_path], ['p2', r.foto_path_p2]]) {
+      const span = el.querySelector(`[data-rf-foto="${i}-${suf}"]`);
+      if (!span) continue;
+      if (!path) { span.textContent = suf === 'p1' ? 'Sin página 1' : 'Sin página 2'; continue; }
+      try {
+        const { data, error } = await sb.storage.from('report-photos').createSignedUrl(path, 3600);
+        if (error || !data) throw error || new Error('sin enlace');
+        span.innerHTML = `<a href="${data.signedUrl}" target="_blank" rel="noopener"><img class="photo-preview" style="max-height:180px" alt="Reporte físico ${suf === 'p1' ? 'página 1' : 'página 2'}" src="${data.signedUrl}"></a><div>${suf === 'p1' ? 'Página 1' : 'Página 2'}</div>`;
+      } catch (e) { span.textContent = (suf === 'p1' ? 'Página 1' : 'Página 2') + ' no disponible'; }
+    }
+  }
+}
+document.addEventListener('input', (e) => { if (e.target && e.target.id === 'rf-buscar') rfPintar(); });
+
 async function loadChecador() {
   if (!aplicarVisibilidadChecador()) return;
   try {

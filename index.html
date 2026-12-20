@@ -50,7 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-19 · v23</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-19 · v25</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -66,8 +66,8 @@
       <button data-view="anomalias" type="button">Anomalías</button>
       <button data-view="consumos" type="button">Consumos y stock</button>
       <button data-view="consumo-guiado" type="button">Consumo guiado</button>
-      <button data-view="fotos" type="button">Fotos de reportes</button>
       <button data-view="reporte" type="button">Reporte</button>
+      <button id="nav-reportes-fisicos" data-view="reportes-fisicos" class="hidden" type="button">Reportes físicos</button>
       <button data-view="checador" type="button">Checador</button>
       <button id="nav-admin" data-view="admin" class="hidden" type="button">Usuarios</button>
       <button id="logout-btn" type="button" style="margin-left:auto">Salir</button>
@@ -385,40 +385,13 @@
       <div class="card"><h2>Últimas lecturas guiadas</h2><div id="cg-historial">—</div></div>
     </section>
 
-    <section id="view-fotos" class="view">
-      <div class="card"><h2>Fotos de reportes</h2>
-        <p class="muted">Sube la foto de tu reporte en papel. Queda guardada por ingenio y fecha para generar el archivo de temperaturas.</p>
-        <label for="fr-ingenio">Ingenio</label><select id="fr-ingenio" required></select>
-        <div class="grid2">
-          <div><label for="fr-fecha">Fecha del reporte</label><input id="fr-fecha" type="date" required></div>
-          <div><label for="fr-tipo">Tipo de reporte</label>
-            <select id="fr-tipo">
-              <option value="rutina-for021">Rutina FOR-021</option>
-              <option value="temperaturas">Temperaturas</option>
-              <option value="otro">Otro</option>
-            </select>
-          </div>
-        </div>
-        <div class="card" style="border-style:dashed;text-align:center">
-          <img id="fr-preview" class="photo-preview hidden" alt="Vista previa de la foto del reporte">
-          <p class="muted small">Toma la foto con la cámara o elige una de la galería.</p>
-          <div class="foto-acciones">
-            <div class="foto-picker">
-              <input id="fr-foto-camara" class="foto-input" type="file" accept="image/*" capture="environment" aria-label="Tomar foto del reporte con la cámara">
-              <label id="fr-btn-camara" class="btn btn-yellow foto-btn" for="fr-foto-camara">Tomar foto</label>
-            </div>
-            <div class="foto-picker">
-              <input id="fr-foto-galeria" class="foto-input" type="file" accept="image/*" aria-label="Elegir foto del reporte de la galería">
-              <label id="fr-btn-galeria" class="btn btn-ghost foto-btn" for="fr-foto-galeria">Elegir de galería</label>
-            </div>
-          </div>
-        </div>
-        <button id="fr-guardar" class="btn btn-primary" type="button" style="width:100%">Guardar foto del reporte</button>
-        <p id="fr-msg" class="notice info hidden"></p>
-      </div>
-      <div class="card"><h2>Fotos guardadas</h2>
-        <button id="fr-subir" class="btn btn-yellow" type="button">Subir pendientes ahora</button>
-        <div id="fr-lista" style="margin-top:12px">—</div>
+
+    <section id="view-reportes-fisicos" class="view">
+      <div class="card"><h2>Registro de reportes físicos</h2>
+        <p class="muted">Aquí quedan guardadas las fotos del reporte a mano que cada técnico sube en <strong>Preregistro</strong> (página 1 y página 2), por ingenio, fecha y técnico. Solo administradores.</p>
+        <label for="rf-buscar">Buscar por ingenio, técnico o fecha</label>
+        <input id="rf-buscar" type="search" placeholder="Ej. Tres Valles, Eric, 2026-12-19">
+        <div id="rf-lista" style="margin-top:12px">—</div>
       </div>
     </section>
 

@@ -402,7 +402,7 @@ function cgPintarHistorial() {
 const FR_BUCKET = 'report-photos';
 let frBlob = null;
 function frMsg(texto, clase) {
-  const el = $('fr-msg');
+  const el = $('fr-msg'); if (!el) return;
   el.textContent = texto;
   el.className = 'notice ' + (clase || 'info');
   el.classList.remove('hidden');
@@ -477,44 +477,10 @@ async function frPintarLista() {
 (function initModulos() {
   const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: ingenioKey(i) }));
   fillSelect($('cg-ingenio'), ingItems, 'Elige el ingenio');
-  fillSelect($('fr-ingenio'), ingItems, 'Elige el ingenio');
-  $('fr-fecha').value = todayMX();
   cgPintarPref();
   cgPintarHistorial();
-  frPintarLista();
-
   $('cg-iniciar').addEventListener('click', () => cgCaptura().catch((e) => showErr('Consumo guiado: ' + (e.message || e))));
   $('cg-cambiar-pref').addEventListener('click', async () => { await cgPreguntarPreferencia(); cgPintarPref(); });
 
-  const elegirFoto = async (input) => {
-    const file = input.files && input.files[0];
-    if (!file) return;
-    frBlob = await compressImage(file);
-    input.value = '';
-    const prev = $('fr-preview');
-    prev.src = URL.createObjectURL(frBlob);
-    prev.classList.remove('hidden');
-  };
-  $('fr-foto-camara').addEventListener('change', (e) => elegirFoto(e.target));
-  $('fr-foto-galeria').addEventListener('change', (e) => elegirFoto(e.target));
-  $('fr-guardar').addEventListener('click', async () => {
-    if (!$('fr-ingenio').value) { frMsg('Elige el ingenio.', 'error'); return; }
-    if (!frBlob) { frMsg('Primero toma la foto o elige una de la galería.', 'error'); return; }
-    const tipoSel = $('fr-tipo');
-    const item = {
-      id: uuid(), ingenio: $('fr-ingenio').value, fecha: $('fr-fecha').value || todayMX(),
-      tipo: tipoSel.value, tipoLabel: tipoSel.options[tipoSel.selectedIndex].textContent,
-      blob: frBlob, estado: 'pendiente', error: null, storagePath: null,
-      createdAt: new Date().toISOString(),
-    };
-    await frGuardarLocal(item);
-    frBlob = null;
-    $('fr-preview').classList.add('hidden');
-    $('fr-foto-camara').value = ''; $('fr-foto-galeria').value = '';
-    frMsg('Foto guardada en el teléfono. Se sube sola cuando haya internet y sesión.');
-    await frPintarLista();
-    frSubirPendientes(true).catch(() => {});
-  });
-  $('fr-subir').addEventListener('click', () => frSubirPendientes(false).catch((e) => frMsg('Error: ' + (e.message || e), 'error')));
   window.addEventListener('online', () => frSubirPendientes(true).catch(() => {}));
 })();
