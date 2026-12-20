@@ -1703,7 +1703,25 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) resu
 window.addEventListener('online', () => syncRoutePoints());
 setTimeout(resumeRoute, 3000);
 
+
+/* Registros del checador: solo administradores (Kevin/Federico).
+   La base de datos también lo impone por RLS; aquí se ocultan las
+   tarjetas y ni siquiera se consultan los registros. */
+function esAdminChecador() {
+  if (currentProfile && currentProfile.role === 'admin') return true;
+  const pre = (typeof usuarioPrecargadoDe === 'function' && currentUser) ? usuarioPrecargadoDe(currentUser) : null;
+  return !!(pre && pre.rol === 'admin');
+}
+function aplicarVisibilidadChecador() {
+  const admin = esAdminChecador();
+  for (const id of ['chk-card-recorrido', 'chk-card-hoy', 'chk-card-historial']) {
+    const el = $(id); if (el) el.classList.toggle('hidden', !admin);
+  }
+  return admin;
+}
+
 async function loadRouteToday() {
+  if (!aplicarVisibilidadChecador()) return;
   const el = $('chk-recorrido');
   if (!el) return;
   routeDrainNative();
@@ -1785,6 +1803,7 @@ async function fetchAllCheckins() {
   return all;
 }
 async function loadChecador() {
+  if (!aplicarVisibilidadChecador()) return;
   try {
     // In test mode there is no Supabase read at all — the outbox is the whole history.
     const rows = testMode ? [] : await fetchAllCheckins();

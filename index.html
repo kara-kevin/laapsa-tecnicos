@@ -50,7 +50,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-19 · v22</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-19 · v23</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -436,7 +436,7 @@
 
     <section id="view-checador" class="view">
       <div class="card"><h2>Checador</h2>
-        <p class="muted">Al pulsar se guarda el punto GPS de ese momento (hora, lugar, precisión) y, entre la entrada y la salida, se registra el <strong>recorrido GPS</strong> del técnico. Con la app instalada (APK) el recorrido sigue registrándose aunque se apague la pantalla; en navegador/PWA solo mientras la app esté abierta. Los chequeos <strong>no se pueden editar ni borrar</strong> en la app ni en la base de datos.</p>
+        <p class="muted">Al pulsar se guarda el punto GPS de ese momento (hora, lugar, precisión) y, entre la entrada y la salida, se registra el <strong>recorrido GPS</strong> del técnico. Con la app instalada (APK) el recorrido sigue registrándose aunque se apague la pantalla; en navegador/PWA solo mientras la app esté abierta. Los chequeos <strong>no se pueden editar ni borrar</strong> en la app ni en la base de datos. Los registros del checador (entradas, salidas y recorridos) <strong>solo los pueden ver los administradores</strong>.</p>
         <label for="chk-tecnico">Técnico que checa</label>
         <select id="chk-tecnico" required></select>
         <div>
@@ -446,9 +446,9 @@
         <p id="chk-status" class="notice info hidden"></p>
         <p id="chk-last" class="muted small"></p>
       </div>
-      <div class="card"><h2>Recorrido de hoy</h2><div id="chk-recorrido">—</div></div>
-      <div class="card"><h2>Entradas y salidas de hoy</h2><div id="chk-hoy">—</div></div>
-      <div class="card"><h2>Historial — toda la zafra</h2><div id="chk-historial">—</div></div>
+      <div class="card" id="chk-card-recorrido"><h2>Recorrido de hoy</h2><div id="chk-recorrido">—</div></div>
+      <div class="card" id="chk-card-hoy"><h2>Entradas y salidas de hoy</h2><div id="chk-hoy">—</div></div>
+      <div class="card" id="chk-card-historial"><h2>Historial — toda la zafra</h2><div id="chk-historial">—</div></div>
     </section>
     <section id="view-admin" class="view">
       <div class="card"><h2>Usuarios</h2>
