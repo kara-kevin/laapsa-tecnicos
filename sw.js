@@ -10,26 +10,26 @@
  * abrir; sin red se usa la copia guardada. Al instalar, skipWaiting
  * + clients.claim y limpieza de cachés viejas.
  */
-const CACHE_NAME = 'laapsa-servicio-tecnico-v35';
+const CACHE_NAME = 'laapsa-servicio-tecnico-v36';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=35',
+  './styles.css?v=36',
   './logo-laapsa.png',
   './logo-laapsa-oscuro.png',
   './membrete-ola.png',
-  './app.js?v=35',
-  './usuarios.js?v=35',
-  './permisos.js?v=35',
-  './modulos.js?v=35',
-  './preregistro.js?v=35',
-  './zafra-anterior.js?v=35',
-  './reportes.js?v=35',
-  './compendio.js?v=35',
+  './app.js?v=36',
+  './usuarios.js?v=36',
+  './permisos.js?v=36',
+  './modulos.js?v=36',
+  './preregistro.js?v=36',
+  './zafra-anterior.js?v=36',
+  './reportes.js?v=36',
+  './compendio.js?v=36',
   './formatos/FOR-023_plantilla.xlsx',
   './formatos/FOR-024_plantilla.xlsx',
   './formatos/FOR-025_plantilla.docx',
-  './config.js?v=35',
+  './config.js?v=36',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
