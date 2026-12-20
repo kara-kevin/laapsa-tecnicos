@@ -228,6 +228,16 @@ footer .bar{display:none}
 .cg-cuerpo p{margin:8px 0}
 .cg-botones{display:flex;flex-direction:column;gap:2px;margin-top:16px}
 .cg-botones .btn{width:100%;margin:4px 0 0;padding:13px 16px;font-size:16px}
+/* Alerta de revisión de Kara con observación (foto de otro ingenio,
+   fecha distinta, ilegible): ámbar en claro y en oscuro, sin cruzar datos */
+.rr-alerta{border:1px solid var(--warn);border-top:4px solid var(--yellow)}
+.rr-alerta h3{color:var(--warn)}
+.rr-alerta-lista{margin:10px 0;padding:12px 14px 12px 34px;background:var(--warn-bg);
+  border:1px solid var(--warn);border-radius:var(--radius-sm)}
+.rr-alerta-lista li{margin:4px 0;overflow-wrap:anywhere}
+html[data-tema="oscuro"] .rr-alerta{border-color:#fdb022;border-top-color:#ffd740}
+html[data-tema="oscuro"] .rr-alerta h3{color:#ffd740}
+html[data-tema="oscuro"] .rr-alerta-lista{background:#3a2703;border-color:#fdb022;color:#fff}
 /* Alerta de parámetro: clara, sin gritar */
 .cg-parametro{border-radius:var(--radius-sm);padding:12px 14px;margin:8px 0;font-size:16px;font-weight:500;line-height:1.4}
 .cg-parametro.arriba{background:var(--bad-bg);color:#7a271a;border:1px solid rgba(217,45,32,.4)}

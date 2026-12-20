@@ -543,6 +543,109 @@ function rrMsg(txt, clase) {
   el.className = 'notice ' + (clase || 'info');
   el.classList.remove('hidden');
 }
+/* Alerta de revisión con observación (Kevin 20/12/2026): si Kara
+ * encontró un problema en las fotos (p. ej. página 2 de otro ingenio,
+ * fecha distinta, foto ilegible) lo deja en datos.kara y la app lo
+ * explica en un cuadro de diálogo, una sola vez por revisión. Lo que
+ * no corresponde NO se prellena: no se cruza información. Las claves
+ * estructuradas de datos.kara (kg y parámetros) no son notas. */
+const RR_ALERTA_KEY = 'laapsa_kara_alertas_vistas_v1';
+const RR_KARA_NO_NOTA = new Set(['medidas_kg', 'consumo_dia_kg', 'parametros', 'parámetros']);
+const RR_KARA_ETIQUETAS = {
+  alerta: 'Alerta', nota: 'Nota', notas: 'Notas', observacion: 'Observación',
+  observaciones: 'Observaciones', error: 'Error', problema: 'Problema',
+  foto_p1: 'Foto página 1', foto_p2: 'Foto página 2',
+  foto1: 'Foto página 1', foto2: 'Foto página 2',
+  fecha_foto_p1: 'Fecha en foto página 1', fecha_foto_p2: 'Fecha en foto página 2',
+  fecha: 'Fecha', ingenio: 'Ingenio', tecnico: 'Técnico',
+  foto_ilegible: 'Foto ilegible', ilegible: 'Ilegible',
+  checklist: 'Checklist página 2', falta: 'Falta', faltante: 'Faltante',
+  consumo_coronas_dudoso: 'Consumo de coronas dudoso',
+  consumo_chumaceras_dudoso: 'Consumo de chumaceras dudoso',
+};
+function rrEtiquetaNota(clave) {
+  if (RR_KARA_ETIQUETAS[clave]) return RR_KARA_ETIQUETAS[clave];
+  const txt = String(clave).replace(/[_-]+/g, ' ')
+    .replace(/\bp1\b/gi, 'página 1').replace(/\bp2\b/gi, 'página 2').trim();
+  return txt ? txt.charAt(0).toUpperCase() + txt.slice(1) : 'Observación';
+}
+function rrValorNota(valor) {
+  if (valor === null || valor === undefined) return '';
+  if (typeof valor === 'boolean') return valor ? 'sí' : '';
+  if (Array.isArray(valor)) return valor.map(rrValorNota).filter(Boolean).join(', ');
+  if (typeof valor === 'object') {
+    return Object.entries(valor)
+      .map(([k, v]) => { const t = rrValorNota(v); return t ? `${rrEtiquetaNota(k)}: ${t}` : ''; })
+      .filter(Boolean).join('; ');
+  }
+  return String(valor).trim();
+}
+function rrNotasKara(datos) {
+  const kara = datos && datos.kara;
+  if (typeof kara === 'string') {
+    return kara.trim() ? [{ etiqueta: 'Alerta', texto: kara.trim() }] : [];
+  }
+  if (!kara || typeof kara !== 'object' || Array.isArray(kara)) return [];
+  return Object.entries(kara)
+    .filter(([clave]) => !RR_KARA_NO_NOTA.has(clave))
+    .map(([clave, valor]) => ({ etiqueta: rrEtiquetaNota(clave), texto: rrValorNota(valor) }))
+    .filter((n) => n.texto);
+}
+function rrAlertaYaVista(id) {
+  try {
+    const vistos = JSON.parse(localStorage.getItem(RR_ALERTA_KEY) || '[]');
+    return Array.isArray(vistos) && vistos.includes(id);
+  } catch (e) { return false; }
+}
+function rrMarcarAlertaVista(id) {
+  try {
+    const vistos = JSON.parse(localStorage.getItem(RR_ALERTA_KEY) || '[]');
+    const lista = Array.isArray(vistos) ? vistos : [];
+    if (!lista.includes(id)) lista.push(id);
+    localStorage.setItem(RR_ALERTA_KEY, JSON.stringify(lista.slice(-50)));
+  } catch (e) { /* sin almacenamiento: no repetir en esta sesión basta */ }
+}
+const rrAlertasEnSesion = new Set();
+function rrMostrarAlertaKara(revision) {
+  if (!revision || !revision.id) return;
+  const notas = rrNotasKara(revision.datos);
+  if (!notas.length) return;
+  if (rrAlertasEnSesion.has(revision.id) || rrAlertaYaVista(revision.id)) return;
+  rrAlertasEnSesion.add(revision.id);
+  rrMarcarAlertaVista(revision.id);
+  const previo = document.activeElement;
+  const fondo = document.createElement('div');
+  fondo.className = 'cg-fondo rr-alerta-fondo';
+  const items = notas.map((n) =>
+    `<li><strong>${esc(n.etiqueta)}:</strong> ${esc(n.texto)}</li>`).join('');
+  fondo.innerHTML = `<div class="cg-dialogo rr-alerta" role="alertdialog" aria-modal="true"
+      aria-labelledby="rr-alerta-titulo" aria-describedby="rr-alerta-texto">
+    <h3 id="rr-alerta-titulo">⚠️ Revisión de Kara con observación</h3>
+    <div class="cg-cuerpo" id="rr-alerta-texto">
+      <p>Kara revisó las fotos, pero <strong>no se pudo completar todo el
+      preregistro</strong>. Lo que no corresponde a este ingenio o fecha
+      <strong>no se prellenó</strong>, para no cruzar información.</p>
+      <ul class="rr-alerta-lista">${items}</ul>
+      <p>Completa o corrige a mano lo que falte, o sube la foto correcta
+      en Preregistro.</p>
+    </div>
+    <div class="cg-botones"><button type="button" class="btn btn-primary">Entendido</button></div>
+  </div>`;
+  document.body.appendChild(fondo);
+  const btn = fondo.querySelector('button');
+  const cerrar = () => {
+    fondo.remove();
+    document.removeEventListener('keydown', alTecla, true);
+    if (previo && previo.focus) previo.focus();
+  };
+  const alTecla = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); cerrar(); }
+    if (e.key === 'Tab') { e.preventDefault(); btn.focus(); }
+  };
+  btn.addEventListener('click', cerrar);
+  document.addEventListener('keydown', alTecla, true);
+  btn.focus();
+}
 /* Aplica datos jsonb de Kara: claves = ids del formulario, más
  * temps {"molino|posicion|lado": valor} y checklist ck-* booleanos.
  * Acepta plano o anidado {campos:{...}, temps:{...}}. */
@@ -728,6 +831,7 @@ async function rdConsultarRevisionKara() {
           : '';
         rrMsg(`Kara ya revisó las fotos: se prellenaron ${puestos} dato(s) en verde, confírmalos.${origen}` +
           (faltan ? ` Faltan ${faltan} en rojo: llénalos para poder guardar.` : ' No falta nada: ya puedes guardar.'), 'info');
+        rrMostrarAlertaKara(revisada);
       } else if (otraFecha || otroTecnico) {
         rrMsg(`Revisión de Kara ya aplicada: reporte de ${ingenio} del ${rrFechaBonita(fechaRev)}${tecnicoRev ? ` (${tecnicoRev})` : ''}. Tus correcciones no se pisan.`, 'info');
       }
