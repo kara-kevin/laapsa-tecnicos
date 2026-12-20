@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script>
-/* Tema claro/oscuro (v34): se aplica antes de pintar, sin parpadeo.
+/* Tema claro/oscuro (v35): se aplica antes de pintar, sin parpadeo.
    Preferencia guardada por teléfono en localStorage. */
 (function(){
   var guardado=null;
@@ -38,17 +38,18 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=34">
+<link rel="stylesheet" href="styles.css?v=35">
 </head>
 <body>
 <header class="topbar">
+  <img class="membrete-ola" src="membrete-ola.png" alt="" aria-hidden="true">
   <div class="topbar-inner">
     <img class="logo logo-claro" src="logo-laapsa.png" alt="LAAPSA — High-Performance Lubricants Always" onerror="this.style.display='none'"><img class="logo logo-oscuro" src="logo-laapsa-oscuro.png" alt="" aria-hidden="true" onerror="this.style.display='none'">
-    <div>
+    <div class="topbar-titulo">
       <h1>SERVICIO TÉCNICO</h1>
       <div class="sub">Acompañamiento de lubricación en zafra</div>
     </div>
-    <span class="pill">Zafra 2025–2026</span>
+    <span class="pill">Zafra 2026–2027</span>
     <span class="pill" id="user-pill" style="display:none"></span>
     <button id="tema-btn" class="tema-btn" type="button" aria-pressed="false" title="Modo oscuro" aria-label="Cambiar a modo oscuro">&#9786;</button>
   </div>
@@ -80,7 +81,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v34</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v35</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -128,7 +129,7 @@
         <div id="hoy-anomalias">Cargando…</div>
       </div>
       <div class="card"><h2>Hoy</h2>
-        <p class="muted">Fecha: <strong id="hoy-fecha"></strong> · Zafra 2025–2026</p>
+        <p class="muted">Fecha: <strong id="hoy-fecha"></strong> · Zafra 2026–2027</p>
         <div id="hoy-resumen">Cargando…</div>
       </div>
       <div class="card"><h2>Ingenios con registro hoy</h2><div id="hoy-ingenios">—</div></div>
@@ -547,21 +548,21 @@
   </main>
   <footer>
     <div class="bar"></div>
-    <strong>LAAPSA SERVICIO TÉCNICO</strong> · Acompañamiento de lubricación en zafra · Zafra 2025–2026<br>
+    <strong>LAAPSA SERVICIO TÉCNICO</strong> · Acompañamiento de lubricación en zafra · Zafra 2026–2027<br>
     Datos en Supabase (proyecto LAAPSA, cuenta de Kevin). Los chequeos no se editan ni se borran.
   </footer>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=34"></script>
-<script src="app.js?v=34"></script>
-<script src="usuarios.js?v=34"></script>
-<script src="permisos.js?v=34"></script>
-<script src="modulos.js?v=34"></script>
-<script src="preregistro.js?v=34"></script>
-<script src="zafra-anterior.js?v=34"></script>
-<script src="reportes.js?v=34"></script>
-<script src="compendio.js?v=34"></script>
+<script src="config.js?v=35"></script>
+<script src="app.js?v=35"></script>
+<script src="usuarios.js?v=35"></script>
+<script src="permisos.js?v=35"></script>
+<script src="modulos.js?v=35"></script>
+<script src="preregistro.js?v=35"></script>
+<script src="zafra-anterior.js?v=35"></script>
+<script src="reportes.js?v=35"></script>
+<script src="compendio.js?v=35"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la
