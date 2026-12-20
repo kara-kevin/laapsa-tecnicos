@@ -2269,13 +2269,23 @@ async function loadReporte() {
 
 /* ---------- Checador ---------- */
 function getGPS() {
+  // Entrada/salida conservan el MEJOR punto: se escucha unos segundos
+  // y se queda la lectura de menor precisión (±m), no la primera.
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) return reject(new Error('Este teléfono no tiene GPS disponible.'));
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
-      (e) => reject(new Error('No se pudo obtener el GPS: ' + e.message + '. Activa la ubicación y da permiso a la app.')),
+    let mejor = null, listo = false;
+    const terminar = (fn, v) => { if (!listo) { listo = true; navigator.geolocation.clearWatch(id); fn(v); } };
+    const id = navigator.geolocation.watchPosition(
+      (p) => {
+        const g = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
+        if (!mejor || g.accuracy < mejor.accuracy) mejor = g;
+        if (mejor.accuracy <= 15) terminar(resolve, mejor);
+      },
+      (e) => { if (mejor) terminar(resolve, mejor); else terminar(reject, new Error('No se pudo obtener el GPS: ' + e.message + '. Activa la ubicación y da permiso a la app.')); },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
+    setTimeout(() => { if (mejor) terminar(resolve, mejor); }, 6000);
+    setTimeout(() => terminar(reject, new Error('No se pudo obtener el GPS. Activa la ubicación y da permiso a la app.')), 15000);
   });
 }
 async function reversePlace(lat, lng) {
@@ -2345,8 +2355,55 @@ function haversineM(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+/* Filtro anti-saltos GPS (v45): un punto impreciso o un salto
+ * imposible no debe inventar kilómetros (Kevin quieto: 8 puntos,
+ * 5.23 km en 1 min). Reglas:
+ * - precisión > 50 m: fuera del recorrido.
+ * - salto > 120 km/h entre puntos: fuera.
+ * - > 500 m en < 30 s: fuera, salvo precisión buena (≤20 m) en
+ *   ambos puntos (vehículo real).
+ * Se aplica al guardar y al mostrar (limpia también lo ya subido). */
+const ROUTE_MAX_ACCURACY_M = 50;
+const ROUTE_GOOD_ACCURACY_M = 20;
+function routePointOk(prev, p) {
+  const acc = (p.accuracy_m == null ? null : Number(p.accuracy_m));
+  if (acc != null && acc > ROUTE_MAX_ACCURACY_M) return false;
+  if (!prev || prev.session_id !== p.session_id) return true;
+  const dt = (Date.parse(p.recorded_at) - Date.parse(prev.recorded_at)) / 1000;
+  const dist = haversineM(prev, p);
+  if (dt > 0 && dist / dt * 3.6 > 120) return false;
+  const prevAcc = (prev.accuracy_m == null ? null : Number(prev.accuracy_m));
+  const buena = acc != null && prevAcc != null && acc <= ROUTE_GOOD_ACCURACY_M && prevAcc <= ROUTE_GOOD_ACCURACY_M;
+  if (dist > 500 && dt < 30 && !buena) return false;
+  return true;
+}
+/* Limpia una sesión para mostrar: filtra y suaviza (promedio
+ * ponderado con vecinos cercanos) para que el temblor del GPS
+ * quieto no sume km. Entrada/salida quedan con su punto real. */
+function limpiarRecorrido(pts) {
+  const ordenados = [...pts].sort((a, b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at));
+  const buenos = [];
+  for (const p of ordenados) {
+    if (routePointOk(buenos[buenos.length - 1] || null, p)) buenos.push(p);
+  }
+  if (!buenos.length && ordenados.length) {
+    // Todos imprecisos: se conserva solo el mejor punto.
+    return [[...ordenados].sort((a, b) => (a.accuracy_m ?? 1e9) - (b.accuracy_m ?? 1e9))[0]];
+  }
+  return buenos.map((p, i) => {
+    if (i === 0 || i === buenos.length - 1) return p;
+    const a = buenos[i - 1], b = buenos[i + 1];
+    if (haversineM(a, p) > 100 || haversineM(p, b) > 100) return p;
+    return { ...p,
+      latitude: Number(a.latitude) * 0.25 + Number(p.latitude) * 0.5 + Number(b.latitude) * 0.25,
+      longitude: Number(a.longitude) * 0.25 + Number(p.longitude) * 0.5 + Number(b.longitude) * 0.25 };
+  });
+}
 function routeAddPoint(p) {
   const rows = routePending();
+  const prev = [...rows].reverse().find((r) => r.session_id === p.session_id)
+    || (routeLastPoint && routeLastPoint.session_id === p.session_id ? routeLastPoint : null);
+  if (!routePointOk(prev, p)) return;
   rows.push(p);
   routeSavePending(rows);
   routeLastPoint = p;
@@ -2358,8 +2415,9 @@ function routeDrainNative() {
   try { pts = JSON.parse(window.LAAPSAGPS.drainPoints() || '[]'); } catch (e) { return 0; }
   if (!Array.isArray(pts) || !pts.length) return 0;
   const rows = routePending();
+  let entraron = 0;
   for (const p of pts) {
-    rows.push({
+    const nuevo = {
       user_id: currentUser ? currentUser.id : null,
       tecnico: p.tecnico || '',
       session_id: p.session_id || '',
@@ -2367,10 +2425,13 @@ function routeDrainNative() {
       accuracy_m: (p.accuracy == null ? null : p.accuracy),
       speed_mps: (p.speed == null ? null : p.speed),
       recorded_at: new Date(p.timestamp).toISOString(),
-    });
+    };
+    const prev = [...rows].reverse().find((r) => r.session_id === nuevo.session_id) || null;
+    if (!routePointOk(prev, nuevo)) continue;
+    rows.push(nuevo); entraron++;
   }
   routeSavePending(rows);
-  return pts.length;
+  return entraron;
 }
 /* Sube los puntos pendientes a route_points en lotes. Si falla
  * (sin internet, sin sesión o tabla aún no creada) quedan en el
@@ -2564,9 +2625,13 @@ async function loadRouteToday() {
     porSesion.get(clave).pts.push(r);
   }
   const hora = (iso) => new Date(iso).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit' });
-  el.innerHTML = [...porSesion.values()].map(({ tech, pts }) => {
+  el.innerHTML = [...porSesion.values()].map(({ tech, pts: ptsCrudos }) => {
+    const pts = limpiarRecorrido(ptsCrudos);
     let distM = 0;
-    for (let i = 1; i < pts.length; i++) distM += haversineM(pts[i - 1], pts[i]);
+    for (let i = 1; i < pts.length; i++) {
+      const seg = haversineM(pts[i - 1], pts[i]);
+      if (seg >= 10) distM += seg; // temblor GPS quieto no suma
+    }
     const lats = pts.map((p) => Number(p.latitude)), lngs = pts.map((p) => Number(p.longitude));
     const minLat = Math.min(...lats), maxLat = Math.max(...lats);
     const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
