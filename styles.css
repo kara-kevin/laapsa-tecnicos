@@ -453,3 +453,20 @@ html[data-tema="oscuro"] svg[aria-label^="Trazo"]{background:#171717!important}
 .chk-hist-filtros label{margin-top:8px}
 .chk-hist-filtros select{min-height:48px;font-size:16px}
 .chk-hist-filtros select:disabled{opacity:.75;cursor:not-allowed}
+
+/* Recorrido sobre OpenStreetMap (v44) */
+.route-map{position:relative;width:100%;max-width:640px;aspect-ratio:8/5;margin:8px 0 6px;overflow:hidden;border-radius:10px;background:#eef3f8;border:1px solid var(--border,#cbd5e1)}
+.route-map-tiles{position:absolute;inset:0}
+.route-map-tiles img{position:absolute;display:block;max-width:none}
+.route-map-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.route-map-fallback{position:absolute;inset:0;width:100%;height:100%;background:#eef3f8}
+.route-map.con-tiles .route-map-fallback{display:none}
+.route-map:not(.con-tiles) .route-map-overlay,.route-map:not(.con-tiles) .route-map-atribucion{display:none}
+.route-map-atribucion{position:absolute;right:4px;bottom:4px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.88);color:#334155;font-size:10px;line-height:1.4}
+.route-map-leyenda{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;margin:2px 0 4px}
+.route-dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);vertical-align:-1px}
+.route-dot.entrada{background:#1a7f37}.route-dot.salida{background:#c0392b}
+html[data-tema="oscuro"] .route-map{background:#171717;border-color:rgba(255,255,255,.35)}
+html[data-tema="oscuro"] .route-map-tiles img{filter:invert(90%) hue-rotate(180deg) brightness(.82) contrast(.92)}
+html[data-tema="oscuro"] .route-map-fallback{background:#171717!important}
+html[data-tema="oscuro"] .route-map-atribucion{background:rgba(0,0,0,.82);color:#e5e5e5}

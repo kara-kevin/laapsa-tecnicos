@@ -2556,14 +2556,15 @@ async function loadRouteToday() {
         + (errorConsulta ? '<p class="muted small">No se pudo consultar el recorrido en el servidor; si hay puntos en este teléfono se muestran aquí.</p>' : '');
     return;
   }
-  const porTecnico = new Map();
+  const porSesion = new Map();
   for (const r of rows) {
-    const t = nombreVisible(r.tecnico) || 'Sin nombre';
-    if (!porTecnico.has(t)) porTecnico.set(t, []);
-    porTecnico.get(t).push(r);
+    const tech = nombreVisible(r.tecnico) || 'Sin nombre';
+    const clave = `${tech}|${r.session_id || 'sin-sesion'}`;
+    if (!porSesion.has(clave)) porSesion.set(clave, { tech, pts: [] });
+    porSesion.get(clave).pts.push(r);
   }
   const hora = (iso) => new Date(iso).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit' });
-  el.innerHTML = [...porTecnico.entries()].map(([tech, pts]) => {
+  el.innerHTML = [...porSesion.values()].map(({ tech, pts }) => {
     let distM = 0;
     for (let i = 1; i < pts.length; i++) distM += haversineM(pts[i - 1], pts[i]);
     const lats = pts.map((p) => Number(p.latitude)), lngs = pts.map((p) => Number(p.longitude));
@@ -2577,18 +2578,89 @@ async function loadRouteToday() {
       (PAD + ((Number(p.longitude) - minLng) * kx) * escala).toFixed(1),
       (H - PAD - (Number(p.latitude) - minLat) * escala).toFixed(1),
     ]);
-    const ultimo = pts[pts.length - 1];
+    const primero = pts[0], ultimo = pts[pts.length - 1];
     const osm = `https://www.openstreetmap.org/?mlat=${ultimo.latitude}&mlon=${ultimo.longitude}#map=16/${ultimo.latitude}/${ultimo.longitude}`;
-    return `<div class="list-item"><strong>${esc(tech)}</strong> · ${pts.length} punto(s) · ${(distM / 1000).toFixed(2)} km · ${hora(pts[0].recorded_at)} → ${hora(ultimo.recorded_at)}${pts.some((p) => p._pending) ? ' · <span class="badge warn">con puntos pendientes de subir</span>' : ''}
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block;margin:6px 0;background:#eef3f8;border-radius:8px" role="img" aria-label="Trazo del recorrido de ${esc(tech)}">
-        ${pts.length > 1 ? `<polyline points="${xy.map((c) => c.join(',')).join(' ')}" fill="none" stroke="#003E7E" stroke-width="2.5" stroke-linejoin="round"/>` : ''}
-        <circle cx="${xy[0][0]}" cy="${xy[0][1]}" r="4" fill="#1a7f37"/>
-        <circle cx="${xy[xy.length - 1][0]}" cy="${xy[xy.length - 1][1]}" r="4" fill="#c0392b"/>
-      </svg>
+    const datosMapa = esc(JSON.stringify(pts.map((p) => [Number(p.latitude), Number(p.longitude), p.recorded_at])));
+    return `<div class="list-item"><strong>${esc(tech)}</strong> · ${pts.length} punto(s) · ${(distM / 1000).toFixed(2)} km · ${hora(primero.recorded_at)} → ${hora(ultimo.recorded_at)}${pts.some((p) => p._pending) ? ' · <span class="badge warn">con puntos pendientes de subir</span>' : ''}
+      <div class="route-map" data-puntos="${datosMapa}" role="img" aria-label="Mapa del recorrido de ${esc(tech)}">
+        <div class="route-map-tiles" aria-hidden="true"></div>
+        <svg class="route-map-overlay" viewBox="0 0 640 400" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <svg class="route-map-fallback" viewBox="0 0 ${W} ${H}" role="img" aria-label="Trazo del recorrido de ${esc(tech)}">
+          ${pts.length > 1 ? `<polyline points="${xy.map((c) => c.join(',')).join(' ')}" fill="none" stroke="#003E7E" stroke-width="2.5" stroke-linejoin="round"/>` : ''}
+          <circle cx="${xy[0][0]}" cy="${xy[0][1]}" r="4" fill="#1a7f37"/>
+          <circle cx="${xy[xy.length - 1][0]}" cy="${xy[xy.length - 1][1]}" r="4" fill="#c0392b"/>
+        </svg>
+        <div class="route-map-atribucion">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>
+      </div>
+      <div class="route-map-leyenda"><span><i class="route-dot entrada"></i>Entrada ${hora(primero.recorded_at)}</span><span><i class="route-dot salida"></i>Salida / último punto ${hora(ultimo.recorded_at)}</span></div>
       <div class="muted small">Último punto ${hora(ultimo.recorded_at)} · <a href="${osm}" target="_blank" rel="noopener">Ver en OpenStreetMap</a></div></div>`;
   }).join('') + (tablaFalta
     ? '<p class="muted small">Mostrando solo puntos guardados en este teléfono; falta activar la tabla de recorridos en Supabase.</p>'
     : (errorConsulta ? '<p class="muted small">Mostrando solo puntos guardados en este teléfono; no se pudo consultar el servidor.</p>' : ''));
+  pintarMapasRecorrido(el);
+}
+
+/* Mapa gratuito OpenStreetMap sin clave: tiles propios + línea y
+   marcadores. Si no hay internet o los tiles fallan, queda el SVG. */
+function pintarMapasRecorrido(raiz) {
+  const W = 640, H = 400, PAD = 52;
+  const hora = (iso) => new Date(iso).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit' });
+  raiz.querySelectorAll('.route-map').forEach((mapa) => {
+    let pts = [];
+    try { pts = JSON.parse(mapa.dataset.puntos || '[]'); } catch (e) { pts = []; }
+    pts = pts.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    if (!pts.length || !navigator.onLine) { mapa.classList.add('sin-tiles'); return; }
+    const proyectar = (lat, lng, z) => {
+      const mundo = 256 * Math.pow(2, z);
+      const sen = Math.sin(Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI / 180);
+      return [(lng + 180) / 360 * mundo, (0.5 - Math.log((1 + sen) / (1 - sen)) / (4 * Math.PI)) * mundo];
+    };
+    let zoom = 17, escala = 1, pix = [];
+    for (let z = 18; z >= 3; z--) {
+      const pp = pts.map((p) => proyectar(p[0], p[1], z));
+      const xs = pp.map((p) => p[0]), ys = pp.map((p) => p[1]);
+      const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+      const escZ = Math.min((W - PAD * 2) / Math.max(bw, 1), (H - PAD * 2) / Math.max(bh, 1));
+      zoom = z; pix = pp; escala = Math.min(escZ, 2);
+      if (escZ >= 0.72 || z === 3) break;
+    }
+    const xs = pix.map((p) => p[0]), ys = pix.map((p) => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const vista = pix.map(([x, y]) => [W / 2 + (x - cx) * escala, H / 2 + (y - cy) * escala]);
+    const tlX = cx - W / (2 * escala), tlY = cy - H / (2 * escala);
+    const maxTile = Math.pow(2, zoom) - 1;
+    const tiles = mapa.querySelector('.route-map-tiles');
+    let cargados = 0, fallos = 0, total = 0;
+    for (let tx = Math.floor(tlX / 256); tx <= Math.floor((tlX + W / escala) / 256); tx++) {
+      for (let ty = Math.floor(tlY / 256); ty <= Math.floor((tlY + H / escala) / 256); ty++) {
+        if (ty < 0 || ty > maxTile) continue;
+        const envuelto = ((tx % (maxTile + 1)) + maxTile + 1) % (maxTile + 1);
+        const img = document.createElement('img');
+        img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+        img.src = `https://tile.openstreetmap.org/${zoom}/${envuelto}/${ty}.png`;
+        img.style.left = `${(tx * 256 - tlX) * escala / W * 100}%`;
+        img.style.top = `${(ty * 256 - tlY) * escala / H * 100}%`;
+        img.style.width = `${256 * escala / W * 100}%`;
+        img.style.height = `${256 * escala / H * 100}%`;
+        total++;
+        img.onload = () => { cargados++; mapa.classList.add('con-tiles'); };
+        img.onerror = () => {
+          fallos++; img.remove();
+          if (!cargados && fallos >= total) mapa.classList.add('sin-tiles');
+        };
+        tiles.appendChild(img);
+      }
+    }
+    if (!total) { mapa.classList.add('sin-tiles'); return; }
+    const linea = vista.length > 1
+      ? `<polyline points="${vista.map((c) => c.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="#0b4f9c" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" opacity="0.92"/><polyline points="${vista.map((c) => c.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="#f5b301" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`
+      : '';
+    const marcador = (c, color, letra, titulo) => `<g><title>${titulo}</title><circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="17" fill="${color}" stroke="#fff" stroke-width="4"/><text x="${c[0].toFixed(1)}" y="${(c[1] + 6).toFixed(1)}" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">${letra}</text></g>`;
+    mapa.querySelector('.route-map-overlay').innerHTML = linea
+      + marcador(vista[0], '#1a7f37', 'E', `Entrada ${hora(pts[0][2])}`)
+      + (vista.length > 1 ? marcador(vista[vista.length - 1], '#c0392b', 'S', `Salida / último punto ${hora(pts[pts.length - 1][2])}`) : '');
+  });
 }
 
 async function fetchAllCheckins() {
