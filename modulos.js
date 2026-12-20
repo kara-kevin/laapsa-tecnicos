@@ -262,7 +262,9 @@ function cgFechaMenosDias(dias) {
  * medida anterior y la de hoy se sabe si fueron 24 h, menos o más;
  * si hubo paro de molienda con los sistemas apagados, esas horas se
  * descuentan. El consumo medido se conserva y además se extrapola a
- * 24 h de operación: kg24 = kg medidos / horas efectivas × 24. */
+ * 24 h de operación: kg24 = kg medidos / horas efectivas × 24.
+ * Kevin 20/12: se GUARDA el consumo de las medidas; el extrapolado
+ * es solo referencia, no el dato guardado. */
 function cgHoraValida(hora) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(hora || ''));
 }
@@ -578,8 +580,8 @@ async function cgPrimeraCaptura(ingenio) {
   return fechas.length ? fechas.sort()[0] : null;
 }
 /* Bloque de alerta de una aplicación. kgDia = consumo calculado. */
-function cgParametroHtml(ingenio, sistemaId, kgDia, semanaNum) {
-  const label = CG_SISTEMAS[sistemaId].label;
+function cgParametroHtml(ingenio, sistemaId, kgDia, semanaNum, esReferencia) {
+  const label = CG_SISTEMAS[sistemaId].label + (esReferencia ? ' (extrapolado, solo referencia)' : '');
   const param = typeof compParametroKgDia === 'function'
     ? compParametroKgDia(ingenio, sistemaId, semanaNum) : null;
   if (param === null || param === undefined) {
@@ -719,9 +721,9 @@ async function cgCalcularYGuardar() {
       ${Object.entries(porSistema).map(([sistemaId, s]) => `
         <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${s.kg.toFixed(1)} kg medidos</strong>
         en ${esc(cgTextoPeriodo(s.periodo))}<br>
-        <strong>Extrapolado a 24 h: ${s.kg24.toFixed(1)} kg/día</strong><br>
+        <strong>Queda guardado: ${s.kg.toFixed(1)} kg medidos</strong><br>Extrapolado a 24 h (solo referencia): ${s.kg24.toFixed(1)} kg/día<br>
         <span class="muted small">${s.partes.map(esc).join('<br>')}</span></p>
-        ${cgParametroHtml(ingenio, sistemaId, s.kg24, semanaIngenio)}`).join('')}
+        ${cgParametroHtml(ingenio, sistemaId, s.kg24, semanaIngenio, true)}`).join('')}
       ${negativos.map(([k, s]) => `<p><strong>${esc(CG_SISTEMAS[k].label)}</strong> da <strong>${s.kg.toFixed(1)} kg</strong>: hoy hay más que antes. Pasa si hubo reposición/cambio de tambo o si una medida va al revés (vacío vs nivel).</p>`).join('')}
       ${avisos.map((a) => `<p>${esc(a)}</p>`).join('')}
       <p>Si algo salió mal, toca <strong>«Corregir medidas»</strong> y vuelve a calcular.</p>`,
@@ -751,12 +753,13 @@ async function cgCalcularYGuardar() {
       lubricante: cgLubricanteSistema(sistemaId), medida: '—', unidad: 'cm', modo: 'balance',
       existenciaKg: null,
       gastoKg: Math.round(s.kg * 10) / 10, dias: s.dias,
-      kgDia: s.kg24,
+      kgDia: Math.round(s.kg * 10) / 10,
+      kg24Referencia: s.kg24,
       horasTranscurridas: s.periodo.horasTranscurridas,
       horasParo: s.periodo.horasParo,
       horasEfectivas: s.periodo.horasEfectivas,
       horaAnterior: s.periodo.horaAnterior, horaHoy: s.periodo.horaHoy,
-      nota: `${s.kg.toFixed(1)} kg medidos en ${cgTextoPeriodo(s.periodo)}; extrapolado a 24 h: ${s.kg24.toFixed(1)} kg/día · ` + s.partes.join(' · '),
+      nota: `${s.kg.toFixed(1)} kg medidos en ${cgTextoPeriodo(s.periodo)}; extrapolado a 24 h solo referencia: ${s.kg24.toFixed(1)} kg/día · ` + s.partes.join(' · '),
       sincronizado: false, createdAt: new Date().toISOString(),
       tecnico: cgNombreTecnico(),
     };
@@ -770,7 +773,8 @@ async function cgCalcularYGuardar() {
    * cifra queda en Consumo del día y en Registro del día (de ahí sale
    * captures y lo que lee Hoy). Si hay discrepancia se pregunta. */
   const calculados = {};
-  filas.forEach((f) => { calculados[f.sistemaId] = f.s.kg24; });
+  /* Se guarda el consumo de las medidas; el extrapolado es referencia. */
+  filas.forEach((f) => { calculados[f.sistemaId] = Math.round(f.s.kg * 10) / 10; });
   const canonico = await cgCotejarYGuardar(ingenio, hoy, calculados);
   /* A tank_logs va la cifra FINAL del cotejo (no solo la calculada):
    * es la fuente compartida que lee Hoy en cualquier teléfono, sin
@@ -788,7 +792,7 @@ async function cgCalcularYGuardar() {
   });
 
   $('cg-resultado').innerHTML = `<div class="notice info"><strong>Consumo guardado · ${esc(ingenio)} · ${esc(hoy)}</strong><br>
-    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg medidos</strong> en ${esc(cgTextoPeriodo(f.s.periodo))} · <strong>extrapolado a 24 h: ${f.s.kg24.toFixed(1)} kg/día</strong>${cgParametroHtml(ingenio, f.sistemaId, f.s.kg24, semanaIngenio)}`).join('')}
+    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg medidos</strong> en ${esc(cgTextoPeriodo(f.s.periodo))} · <strong>guardado: ${f.s.kg.toFixed(1)} kg</strong> · extrapolado a 24 h (solo referencia): ${f.s.kg24.toFixed(1)} kg/día${cgParametroHtml(ingenio, f.sistemaId, f.s.kg24, semanaIngenio, true)}`).join('')}
     <br><span class="muted small">${canonico.estado === 'cotejado' ? 'Cotejado: coincide con el reporte a mano. '
       : canonico.estado === 'sin-reporte' ? 'Sin reporte a mano todavía para cotejar; al llegar se coteja solo. '
       : 'Discrepancia anotada: quedó la cifra elegida. '}${puestoEnRD
@@ -897,7 +901,7 @@ function cgPintarHistorial() {
   el.innerHTML = hist.length ? hist.map((r) => `<div class="list-item">
     <strong>${esc(r.fecha)}</strong> · ${esc(r.ingenio)} · ${esc(r.sistemaLabel)}
     <div class="muted small">${r.gastoKg === null || r.gastoKg === undefined ? 'Primera lectura'
-      : `<strong>${r.gastoKg} kg medidos${r.horasEfectivas ? ` en ${r.horasEfectivas} h efectivas${r.horasParo ? ` (paro ${r.horasParo} h)` : ''}` : ` en ${r.dias} día(s)`} · extrapolado a 24 h: ${r.kgDia} kg/día</strong>`}
+      : `<strong>${r.gastoKg} kg medidos${r.horasEfectivas ? ` en ${r.horasEfectivas} h efectivas${r.horasParo ? ` (paro ${r.horasParo} h)` : ''}` : ` en ${r.dias} día(s)`} · guardado: ${r.gastoKg} kg${r.kg24Referencia ? ` · extrapolado a 24 h (solo referencia): ${r.kg24Referencia} kg/día` : ''}</strong>`}
     ${r.sincronizado ? '· <span class="badge ok">subido</span>' : '· <span class="badge warn">en el teléfono</span>'}</div>
     ${r.nota ? `<div class="muted small">${esc(r.nota)}</div>` : ''}</div>`).join('')
     : 'Aún no hay lecturas de consumo.';
