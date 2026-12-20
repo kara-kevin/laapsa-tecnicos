@@ -563,6 +563,7 @@ function buildSelectors() {
   const ingItems = INGENIOS.map((i) => ({ value: ingenioKey(i), label: i.tandem ? `${ingenioKey(i)} (${i.molinos} molinos)` : ingenioKey(i) }));
   fillSelect($('reg-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('an-ingenio'), ingItems, 'Elige el ingenio');
+  fillSelect($('an-filtro-ingenio'), [{ value: '', label: 'Todos los ingenios' }, ...ingItems]);
   fillSelect($('tk-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('rep-ingenio'), ingItems);
   fillSelect($('hist-ingenio'), [{ value: '', label: 'Todos' }, ...ingItems]);
@@ -573,6 +574,7 @@ function buildSelectors() {
   const datalistNames = testMode ? ['Prueba', ...TECNICOS_TODOS] : TECNICOS_TODOS;
   $('tecnicos-list').innerHTML = datalistNames.map((t) => `<option value="${esc(t)}">`).join('');
   $('reg-fecha').value = todayMX();
+  const anFecha = $('an-fecha'); if (anFecha) anFecha.value = todayMX();
   $('hoy-fecha').textContent = todayMX();
   // Densities in the UI reflect density_settings when loaded.
   const setDen = (selId, inputId, lub) => {
@@ -1297,18 +1299,27 @@ function subscribeRealtime() {
   });
 }
 
-/* ---------- Anomalías ---------- */
+/* ---------- Anomalías / Registro de hallazgos (FOR-024) ----------
+   Sin fecha de compromiso (Kevin, 19/12/2026). El listado es el
+   registro completo de hallazgos: No. | Fecha de inicio | Hallazgo |
+   Evidencia fotográfica del hallazgo | A quién se reportó | Evidencia
+   fotográfica del reporte | Fecha de cierre | Evidencia del cierre. */
 let anomalyPhotoBlob = null;
-const anElegirFoto = async (e) => {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  anomalyPhotoBlob = await compressImage(file);
-  const prev = $('an-foto-preview');
-  prev.src = URL.createObjectURL(anomalyPhotoBlob); prev.classList.remove('hidden');
-  e.target.value = '';
-};
-$('an-foto').addEventListener('change', anElegirFoto);
-$('an-foto-galeria').addEventListener('change', anElegirFoto);
+let anomalyReportPhotoBlob = null;
+function anBinderFoto(inputIds, previewId, setBlob) {
+  const elegir = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const blob = await compressImage(file);
+    setBlob(blob);
+    const prev = $(previewId);
+    if (prev) { prev.src = URL.createObjectURL(blob); prev.classList.remove('hidden'); }
+    e.target.value = '';
+  };
+  inputIds.forEach((id) => { const el = $(id); if (el) el.addEventListener('change', elegir); });
+}
+anBinderFoto(['an-foto', 'an-foto-galeria'], 'an-foto-preview', (b) => { anomalyPhotoBlob = b; });
+anBinderFoto(['an-foto-reporte', 'an-foto-reporte-galeria'], 'an-foto-reporte-preview', (b) => { anomalyReportPhotoBlob = b; });
 async function compressImage(file) {
   // Downscale to max 1280 px, JPEG ~0.8 — keeps the 1 GB Storage budget usable.
   try {
@@ -1320,58 +1331,237 @@ async function compressImage(file) {
     return await new Promise((res) => canvas.toBlob((b) => res(b || file), 'image/jpeg', 0.8));
   } catch (e) { return file; }
 }
+
+/* Fotos extra (evidencia del reporte / del cierre): suben directo al
+   bucket anomaly-photos y se enlazan en report_photo_path /
+   closure_photo_path. Si no hay sesión/internet, o la fila aún no
+   existe en el servidor, el blob queda en localStorage (base64) como
+   pendiente y se reintenta al cargar anomalías o volver internet,
+   sin perder el registro principal. */
+const AN_FOTOS_PENDIENTES_KEY = 'laapsa_anomalia_fotos_pendientes_v1';
+function anFotosPendientes() {
+  try { const r = JSON.parse(localStorage.getItem(AN_FOTOS_PENDIENTES_KEY) || '[]'); return Array.isArray(r) ? r : []; }
+  catch (e) { return []; }
+}
+function anGuardarFotosPendientes(rows) {
+  try { localStorage.setItem(AN_FOTOS_PENDIENTES_KEY, JSON.stringify(rows)); return true; }
+  catch (e) { return false; }
+}
+function blobToDataURL(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob);
+  });
+}
+async function dataURLToBlob(dataUrl) {
+  const res = await fetch(dataUrl);
+  return res.blob();
+}
+async function anSubirYEnlazarFotoExtra(key, matchField, tipo, blob) {
+  // tipo: 'reporte' | 'cierre'
+  const col = tipo === 'reporte' ? 'report_photo_path' : 'closure_photo_path';
+  const path = `anomalies/${key}-${tipo}.jpg`;
+  const { error: upErr } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+  if (upErr) throw upErr;
+  const { data, error } = await sb.from('anomalies').update({ [col]: path }).eq(matchField, key).select('id');
+  if (error) throw error;
+  if (!data || !data.length) throw new Error('La fila aún no está en el servidor');
+  return path;
+}
+async function anFotoExtra(key, matchField, tipo, blob) {
+  if (!blob) return true;
+  if (!testMode && currentUser && navigator.onLine) {
+    try { await anSubirYEnlazarFotoExtra(key, matchField, tipo, blob); return true; }
+    catch (e) { console.warn('Foto extra de anomalía pendiente:', e.message || e); }
+  }
+  try {
+    const pendientes = anFotosPendientes().filter((p) => !(p.key === key && p.tipo === tipo));
+    pendientes.push({ key, matchField, tipo, base64: await blobToDataURL(blob), createdAt: new Date().toISOString() });
+    return anGuardarFotosPendientes(pendientes);
+  } catch (e) { return false; }
+}
+async function anReintentarFotosExtra() {
+  if (testMode || !currentUser || !navigator.onLine) return;
+  const pendientes = anFotosPendientes();
+  if (!pendientes.length) return;
+  const quedan = [];
+  for (const p of pendientes) {
+    try {
+      const blob = await dataURLToBlob(p.base64);
+      await anSubirYEnlazarFotoExtra(p.key, p.matchField, p.tipo, blob);
+    } catch (e) { quedan.push(p); }
+  }
+  anGuardarFotosPendientes(quedan);
+}
+window.addEventListener('online', () => { anReintentarFotosExtra().catch(() => {}); });
+
+function anIngenioNombre(a) {
+  if (a.ingenio_local_nombre) return a.ingenio_local_nombre;
+  const row = (ingeniosFromDb || []).find((r) => r.id === a.ingenio_id);
+  if (row) return row.tandem ? `${row.name} · Tándem ${row.tandem}` : row.name;
+  return '—';
+}
+function anFotoHtml(etiqueta, path, localUrl) {
+  if (localUrl) return `<div class="muted small">${esc(etiqueta)}:<br><a href="${localUrl}" target="_blank" rel="noopener"><img class="photo-preview" style="max-height:160px" alt="${esc(etiqueta)}" src="${localUrl}"></a></div>`;
+  if (path) return `<div class="muted small">${esc(etiqueta)}:<br><span data-an-foto-path="${esc(path)}">Cargando foto…</span></div>`;
+  return `<div class="muted small">${esc(etiqueta)}: sin foto</div>`;
+}
+async function anPintarFotosServidor(list) {
+  const spans = list.querySelectorAll('[data-an-foto-path]');
+  for (const span of spans) {
+    try {
+      const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(span.dataset.anFotoPath, 3600);
+      if (error || !data) throw error || new Error('sin enlace');
+      span.innerHTML = `<a href="${data.signedUrl}" target="_blank" rel="noopener"><img class="photo-preview" style="max-height:160px" alt="Evidencia fotográfica" src="${data.signedUrl}"></a>`;
+    } catch (e) { span.textContent = 'Foto no disponible'; }
+  }
+}
+let anCacheRows = null;
+function anRenderHallazgos(list, rows) {
+  anCacheRows = rows;
+  // Numeración del registro: cronológica por fecha de inicio (como el FOR-024).
+  const ordenadas = [...rows].sort((a, b) =>
+    String(a.anomaly_date || '').localeCompare(String(b.anomaly_date || '')) ||
+    String(a.created_at || a.createdAt || '').localeCompare(String(b.created_at || b.createdAt || '')));
+  ordenadas.forEach((a, i) => { a._no = i + 1; });
+  const filtroIng = ($('an-filtro-ingenio') || {}).value || '';
+  const q = (($('an-buscar') || {}).value || '').trim().toLowerCase();
+  const visibles = ordenadas.filter((a) => {
+    if (filtroIng && ingenioIdByKey(filtroIng) !== a.ingenio_id &&
+        normTexto(anIngenioNombre(a)) !== normTexto(filtroIng)) return false;
+    if (q && !`${a.title} ${a.description || ''} ${a.responsible || ''} ${anIngenioNombre(a)} ${a.anomaly_date}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  list.innerHTML = visibles.length ? `<p class="muted">Total: <strong>${visibles.length}</strong> hallazgo(s) · ${visibles.filter((a) => a.status !== 'cerrada').length} abierta(s)</p>` +
+    visibles.map((a) => `
+    <div class="list-item">
+      <strong>No. ${a._no} · ${esc(a.title)}</strong>
+      <span class="badge ${a.status === 'cerrada' ? 'ok' : 'bad'}">${a.status === 'cerrada' ? 'Cerrada' : 'Abierta'}</span>
+      ${a._pendiente ? '<span class="badge warn">pendiente de subir</span>' : ''}
+      <div class="muted small">Ingenio: ${esc(anIngenioNombre(a))} · Fecha de inicio: ${esc(a.anomaly_date || '—')}</div>
+      ${a.description ? `<div>${esc(a.description)}</div>` : ''}
+      ${anFotoHtml('Evidencia fotográfica del hallazgo', a.photo_path, a._fotoHallazgoLocal)}
+      <div class="muted small">A quién se reportó: ${esc(a.responsible || '—')}</div>
+      ${anFotoHtml('Evidencia fotográfica del reporte', a.report_photo_path, a._fotoReporteLocal)}
+      <div class="muted small">Fecha de cierre: ${a.status === 'cerrada' ? esc(a.closure_date || '—') : 'Abierta'}${a.closure_notes ? ' · ' + esc(a.closure_notes) : ''}</div>
+      ${anFotoHtml('Evidencia fotográfica del cierre', a.closure_photo_path, a._fotoCierreLocal)}
+      ${a.status !== 'cerrada' ? `
+      <div style="margin-top:8px">
+        <label class="muted small">Foto evidencia del cierre (opcional)
+          <input type="file" accept="image/*" capture="environment" data-an-cierre-foto="${esc(a._closeKey)}"></label>
+        <input type="text" placeholder="Notas de cierre (opcionales)" data-an-cierre-notas="${esc(a._closeKey)}" style="margin:6px 0">
+        <button class="btn btn-ghost" type="button" data-an-cerrar="${esc(a._closeKey)}">Cerrar hallazgo</button>
+      </div>` : ''}
+    </div>`).join('') : 'Sin hallazgos registrados.';
+  list.querySelectorAll('[data-an-cerrar]').forEach((b) => b.addEventListener('click', () =>
+    anCerrarHallazgo(b.dataset.anCerrar, ordenadas).catch((e) => showErr('No se pudo cerrar: ' + (e.message || e)))));
+  if (!testMode) anPintarFotosServidor(list).catch(() => {});
+}
+async function anCerrarHallazgo(closeKey, rows) {
+  const a = rows.find((r) => r._closeKey === closeKey);
+  if (!a) return;
+  const fotoInput = document.querySelector(`[data-an-cierre-foto="${CSS.escape(closeKey)}"]`);
+  const notasInput = document.querySelector(`[data-an-cierre-notas="${CSS.escape(closeKey)}"]`);
+  const notas = notasInput ? notasInput.value.trim() || null : null;
+  const file = fotoInput && fotoInput.files && fotoInput.files[0];
+  const blob = file ? await compressImage(file) : null;
+  if (testMode || a._localId) {
+    const patch = { status: 'cerrada', closure_date: todayMX(), closure_notes: notas };
+    if (blob && testMode) patch.closure_photo_local = await blobToDataURL(blob);
+    await outboxUpdate(a._localId, patch);
+    // Pendiente local (no prueba): la foto del cierre se enlaza por
+    // client_uuid cuando la fila llegue al servidor; nunca va en el payload.
+    if (blob && !testMode) await anFotoExtra(a.client_uuid, 'client_uuid', 'cierre', blob);
+    loadAnomalias();
+    return;
+  }
+  // Closing needs a closure_date (schema CHECK). Never delete.
+  const { error } = await sb.from('anomalies')
+    .update({ status: 'cerrada', closure_date: todayMX(), closure_notes: notas }).eq('id', a.id);
+  if (error) { showErr('No se pudo cerrar: ' + error.message); return; }
+  if (blob) await anFotoExtra(a.id, 'id', 'cierre', blob);
+  loadAnomalias();
+}
 $('anomalia-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const sel = $('an-ingenio').value;
   const ing = INGENIOS.find((i) => ingenioKey(i) === sel);
   const row = {
-    client_uuid: uuid(), anomaly_date: todayMX(),
+    client_uuid: uuid(), anomaly_date: $('an-fecha').value || todayMX(),
     ingenio_id: ing ? ingenioIdByKey(ingenioKey(ing)) : null, zafra: ZAFRA,
     title: $('an-titulo').value.trim(), description: $('an-desc').value.trim() || null,
     photo_path: null, reported_by: currentUser ? currentUser.id : null,
     reported_by_name: currentProfile ? currentProfile.full_name : null,
     responsible: $('an-resp').value.trim() || null, status: 'abierta',
-    commitment_date: $('an-compromiso').value || null,
   };
-  await saveQueued('anomalies', row, anomalyPhotoBlob);
-  anomalyPhotoBlob = null; $('an-foto-preview').classList.add('hidden'); $('an-foto').value = ''; $('an-foto-galeria').value = '';
-  e.target.reset(); await loadAnomalias(); await updateSyncBar();
+  if (testMode) row.ingenio_local_nombre = sel; // solo local, nunca se sincroniza
+  const item = await saveQueued('anomalies', row, anomalyPhotoBlob);
+  if (anomalyReportPhotoBlob) {
+    if (testMode) {
+      await outboxUpdate(item.id, { report_photo_local: await blobToDataURL(anomalyReportPhotoBlob) });
+    } else {
+      await anFotoExtra(row.client_uuid, 'client_uuid', 'reporte', anomalyReportPhotoBlob);
+    }
+  }
+  anomalyPhotoBlob = null; anomalyReportPhotoBlob = null;
+  $('an-foto-preview').classList.add('hidden'); $('an-foto-reporte-preview').classList.add('hidden');
+  e.target.reset(); $('an-fecha').value = todayMX();
+  await loadAnomalias(); await updateSyncBar();
 });
 async function loadAnomalias() {
-  const list = $('anomalias-list'); list.textContent = 'Cargando…';
+  const list = $('anomalias-list'); if (!list) return;
+  list.textContent = 'Cargando…';
+  const fotoPendienteLocal = (key, tipo) => {
+    const p = anFotosPendientes().find((x) => x.key === key && x.tipo === tipo);
+    return p ? p.base64 : null;
+  };
   if (testMode) {
-    // Local only: anomalies live in the outbox; closing updates the local row.
-    const items = (await localRows('anomalies')).sort((a, b) => String(b.payload.anomaly_date).localeCompare(String(a.payload.anomaly_date)));
-    list.innerHTML = items.length ? items.map((it) => {
-      const a = it.payload;
-      return `<div class="list-item"><strong>${esc(a.title)}</strong> <span class="badge ${a.status === 'abierta' ? 'bad' : 'ok'}">${esc(a.status)}</span>
-      <div class="muted small">${esc(a.anomaly_date)} · Compromiso: ${esc(a.commitment_date || '—')}</div>
-      <div>${esc(a.description || '')}</div>
-      ${a.status !== 'cerrada' ? `<button class="btn btn-ghost" type="button" data-close-test="${it.id}">Cerrar anomalía</button>` : ''}
-      </div>`;
-    }).join('') : 'Sin anomalías.';
-    list.querySelectorAll('[data-close-test]').forEach((b) => b.addEventListener('click', async () => {
-      await outboxUpdate(b.dataset.closeTest, { status: 'cerrada', closure_date: todayMX() });
-      loadAnomalias();
+    const items = await localRows('anomalies');
+    const rows = items.map((it) => ({
+      ...it.payload, _localId: it.id, _closeKey: it.id, createdAt: it.createdAt,
+      _fotoHallazgoLocal: it.photoBlob ? URL.createObjectURL(it.photoBlob) : null,
+      _fotoReporteLocal: it.payload.report_photo_local || null,
+      _fotoCierreLocal: it.payload.closure_photo_local || null,
     }));
+    anRenderHallazgos(list, rows);
     return;
   }
   try {
-    const { data, error } = await sb.from('anomalies').select('id,title,description,status,commitment_date,anomaly_date').order('anomaly_date', { ascending: false }).limit(100);
-    if (error) throw error;
-    list.innerHTML = data && data.length ? data.map((a) => `
-      <div class="list-item"><strong>${esc(a.title)}</strong> <span class="badge ${a.status === 'abierta' ? 'bad' : 'ok'}">${esc(a.status)}</span>
-      <div class="muted small">${esc(a.anomaly_date)} · Compromiso: ${esc(a.commitment_date || '—')}</div>
-      <div>${esc(a.description || '')}</div>
-      ${a.status !== 'cerrada' ? `<button class="btn btn-ghost" type="button" data-close="${a.id}">Cerrar anomalía</button>` : ''}
-      </div>`).join('') : 'Sin anomalías.';
-    list.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', async () => {
-      // Closing needs a closure_date (schema CHECK). Never delete.
-      const { error } = await sb.from('anomalies').update({ status: 'cerrada', closure_date: todayMX() }).eq('id', b.dataset.close);
-      if (error) showErr('No se pudo cerrar: ' + error.message); else loadAnomalias();
+    await anReintentarFotosExtra().catch(() => {});
+    const cols = 'id,client_uuid,title,description,status,anomaly_date,ingenio_id,responsible,photo_path,report_photo_path,closure_date,closure_notes,closure_photo_path,created_at';
+    let { data, error } = await sb.from('anomalies').select(cols).order('anomaly_date', { ascending: true }).limit(500);
+    if (error) {
+      // Columnas nuevas aún no aplicadas en BD: listar sin ellas.
+      ({ data, error } = await sb.from('anomalies')
+        .select('id,client_uuid,title,description,status,anomaly_date,ingenio_id,responsible,photo_path,closure_date,closure_notes,created_at')
+        .order('anomaly_date', { ascending: true }).limit(500));
+      if (error) throw error;
+    }
+    const rows = (data || []).map((a) => ({
+      ...a, _closeKey: a.id,
+      _fotoReporteLocal: a.report_photo_path ? null : fotoPendienteLocal(a.client_uuid, 'reporte'),
+      _fotoCierreLocal: a.closure_photo_path ? null : fotoPendienteLocal(a.id, 'cierre'),
     }));
+    // Pendientes locales que aún no llegan al servidor: también son registro.
+    const enServidor = new Set(rows.map((a) => a.client_uuid));
+    for (const it of await localRows('anomalies')) {
+      if (it.testOnly || enServidor.has(it.payload.client_uuid)) continue;
+      rows.push({
+        ...it.payload, _localId: it.id, _closeKey: it.id, _pendiente: true, createdAt: it.createdAt,
+        _fotoHallazgoLocal: it.photoBlob ? URL.createObjectURL(it.photoBlob) : null,
+        _fotoReporteLocal: fotoPendienteLocal(it.payload.client_uuid, 'reporte'),
+        _fotoCierreLocal: it.payload.closure_photo_local || null,
+      });
+    }
+    anRenderHallazgos(list, rows);
   } catch (e) { list.textContent = 'No se pudo cargar: ' + (e.message || e); }
 }
+document.addEventListener('input', (e) => {
+  if (e.target && (e.target.id === 'an-buscar' || e.target.id === 'an-filtro-ingenio')) {
+    const list = $('anomalias-list');
+    if (list && anCacheRows) anRenderHallazgos(list, anCacheRows); else loadAnomalias();
+  }
+});
 
 /* ---------- Consumos y stock ---------- */
 function calcKg(radiusCm, deltaCm, density) {
