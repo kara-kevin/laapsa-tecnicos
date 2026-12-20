@@ -35,7 +35,7 @@ const INGENIOS = [
 const TECNICOS_CHECADOR = [
   'Jaime Alberto Vázquez', 'Enrique Alejandro Espinoza', 'Ramiro Martínez',
   'Raymundo Figueroa', 'José Octavio Arcique', 'Eric Arturo Castillo',
-  'Alberto Domínguez Cruz', 'Kevin Israel García Montañez', 'Daniel del Ángel',
+  'Alberto Domínguez Cruz', 'Kevin Israel García Montané', 'Daniel del Ángel',
 ];
 const TECNICOS_TODOS = [...new Set([...TECNICOS_CHECADOR, ...INGENIOS.map((i) => i.tecnico).filter(Boolean)])];
 const POSITIONS = [

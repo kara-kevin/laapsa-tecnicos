@@ -5,11 +5,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LAAPSA Servicio Técnico</title>
 <meta name="description" content="Acompañamiento de lubricación en zafra — captura de campo, temperaturas, consumos, anomalías y checador GPS.">
-<meta name="theme-color" content="#003E7E">
+<meta name="theme-color" id="theme-color" content="#003E7E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=32">
+<script>
+/* Tema claro/oscuro (v33): se aplica antes de pintar, sin parpadeo.
+   Preferencia guardada por teléfono en localStorage. */
+(function(){
+  var guardado=null;
+  try{guardado=localStorage.getItem('laapsa-tema');}catch(e){}
+  var oscuro=guardado==='oscuro';
+  function aplicar(){
+    document.documentElement.setAttribute('data-tema',oscuro?'oscuro':'claro');
+    var m=document.getElementById('theme-color');
+    if(m)m.setAttribute('content',oscuro?'#000000':'#003E7E');
+    var b=document.getElementById('tema-btn');
+    if(b){b.textContent=oscuro?'\u2600 Claro':'\u263E Oscuro';
+      b.setAttribute('aria-pressed',oscuro?'true':'false');
+      b.setAttribute('aria-label',oscuro?'Cambiar a modo claro':'Cambiar a modo oscuro');}
+  }
+  aplicar();
+  document.addEventListener('DOMContentLoaded',function(){
+    aplicar();
+    var b=document.getElementById('tema-btn');
+    if(b)b.addEventListener('click',function(){
+      oscuro=!oscuro;
+      try{localStorage.setItem('laapsa-tema',oscuro?'oscuro':'claro');}catch(e){}
+      aplicar();
+    });
+  });
+})();
+</script>
+<link rel="stylesheet" href="styles.css?v=33">
 </head>
 <body>
 <header class="topbar">
@@ -21,6 +49,7 @@
     </div>
     <span class="pill">Zafra 2025–2026</span>
     <span class="pill" id="user-pill" style="display:none"></span>
+    <button id="tema-btn" class="tema-btn" type="button" aria-pressed="false">&#9786; Oscuro</button>
   </div>
 </header>
 
@@ -50,7 +79,7 @@
     <p class="muted small">Modo prueba: usa la app sin crear usuarios todavía. Los datos se guardan solo en este teléfono y no se suben a Supabase.</p>
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v32</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v33</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -556,14 +585,14 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=32"></script>
-<script src="app.js?v=32"></script>
-<script src="usuarios.js?v=32"></script>
-<script src="permisos.js?v=32"></script>
-<script src="modulos.js?v=32"></script>
-<script src="preregistro.js?v=32"></script>
-<script src="reportes.js?v=32"></script>
-<script src="compendio.js?v=32"></script>
+<script src="config.js?v=33"></script>
+<script src="app.js?v=33"></script>
+<script src="usuarios.js?v=33"></script>
+<script src="permisos.js?v=33"></script>
+<script src="modulos.js?v=33"></script>
+<script src="preregistro.js?v=33"></script>
+<script src="reportes.js?v=33"></script>
+<script src="compendio.js?v=33"></script>
 <script>
   if ('serviceWorker' in navigator) {
     // Al abrir con red se busca la versión nueva: el registro no usa la

@@ -201,3 +201,79 @@ footer .bar{height:4px;background:var(--yellow);width:64px;margin-bottom:10px}
 .cg-switch input{width:26px;height:26px;flex:0 0 auto;margin-top:2px}
 .cg-fila{border:1px solid #e3e8ef;border-radius:12px;padding:10px 12px;margin:10px 0}
 .cg-fila-titulo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+
+/* ===== Modo oscuro Kara (v33, Kevin 20/12/2026) =====
+   Negro con detalles rojos, pensado para leerse AL SOL:
+   texto blanco puro, secundarios #e0e0e0, bordes claros y
+   alertas intensas. Se activa con html[data-tema="oscuro"]. */
+.tema-btn{margin-left:auto;min-height:48px;padding:10px 16px;border-radius:999px;
+  border:2px solid #fff;background:#000;color:#fff;font-size:16px;font-weight:800;cursor:pointer}
+.tema-btn:active{filter:brightness(1.4)}
+html[data-tema="oscuro"]{color-scheme:dark;
+  --blue:#ff2a2a;--blue-dark:#000;--yellow:#ffd740;--bg:#000;--card:#141414;
+  --ink:#fff;--muted:#e0e0e0;--line:#9a9a9a;--ok:#2ee06f;--warn:#ffd740;--bad:#ff3333}
+html[data-tema="oscuro"] body{background:#000;color:#fff}
+html[data-tema="oscuro"] .topbar{background:#000;border-bottom:4px solid #e60000}
+html[data-tema="oscuro"] .tema-btn{background:#fff;color:#000;border-color:#e60000}
+html[data-tema="oscuro"] .pill{background:#e60000;color:#fff}
+html[data-tema="oscuro"] .nav{background:#000;border-bottom:3px solid #e60000}
+html[data-tema="oscuro"] .nav button{color:#e0e0e0}
+html[data-tema="oscuro"] .nav button.active{color:#fff;background:#3d0000;border-bottom-color:#ff2a2a}
+html[data-tema="oscuro"] .card{background:#141414;border:2px solid #8a8a8a}
+html[data-tema="oscuro"] .card h2,html[data-tema="oscuro"] .card h3{color:#fff}
+html[data-tema="oscuro"] .card h2{border-bottom:3px solid #e60000;padding-bottom:4px}
+html[data-tema="oscuro"] .muted{color:#e0e0e0}
+html[data-tema="oscuro"] input,html[data-tema="oscuro"] select,html[data-tema="oscuro"] textarea{
+  background:#000;color:#fff;border:2px solid #cfcfcf}
+html[data-tema="oscuro"] input:focus,html[data-tema="oscuro"] select:focus,html[data-tema="oscuro"] textarea:focus{
+  outline:3px solid #ffd740;outline-offset:1px}
+html[data-tema="oscuro"] .btn-primary{background:#d40000;color:#fff;border:2px solid #ff6666}
+html[data-tema="oscuro"] .btn-yellow{background:#ffd740;color:#000}
+html[data-tema="oscuro"] .btn-ghost{background:#222;color:#fff;border:2px solid #bdbdbd}
+html[data-tema="oscuro"] .btn-danger{background:#ff1a1a;color:#fff;border:2px solid #fff}
+html[data-tema="oscuro"] .syncbar{background:#141414;border:2px solid #8a8a8a;border-left:6px solid #e60000;color:#fff}
+html[data-tema="oscuro"] .badge{background:#333;color:#fff;border:1px solid #bdbdbd}
+html[data-tema="oscuro"] .badge.warn{background:#4d3800;color:#ffe082;border-color:#ffd740}
+html[data-tema="oscuro"] .badge.ok{background:#064d24;color:#b9ffd2;border-color:#2ee06f}
+html[data-tema="oscuro"] .badge.bad{background:#5c0000;color:#ffd2d2;border-color:#ff3333}
+html[data-tema="oscuro"] th{color:#fff}
+html[data-tema="oscuro"] th,html[data-tema="oscuro"] td{border-bottom:1px solid #777}
+html[data-tema="oscuro"] .tabla-consumos th{background:#7a0000;color:#fff}
+html[data-tema="oscuro"] .tabla-consumos th,html[data-tema="oscuro"] .tabla-consumos td{border-bottom:1px solid #777}
+html[data-tema="oscuro"] .tabla-consumos tfoot td{border-top:3px solid #ff2a2a}
+html[data-tema="oscuro"] .list-item{background:#1a1a1a;border:2px solid #8a8a8a;color:#fff}
+html[data-tema="oscuro"] .temp-tramo{background:#7a0000;color:#fff;border:1px solid #ff6666}
+html[data-tema="oscuro"] .temp-cell{border:2px solid #8a8a8a}
+html[data-tema="oscuro"] .notice{color:#fff;border:2px solid #bdbdbd}
+html[data-tema="oscuro"] .notice.info{background:#111}
+html[data-tema="oscuro"] .notice.warn{background:#4d3800;color:#ffe082;border-color:#ffd740}
+html[data-tema="oscuro"] .notice.error{background:#5c0000;color:#ffd2d2;border-color:#ff3333}
+html[data-tema="oscuro"] footer{color:#e0e0e0!important;border-top:3px solid #e60000}
+html[data-tema="oscuro"] footer .bar{background:#e60000}
+html[data-tema="oscuro"] .login-card{background:#111;border:2px solid #8a8a8a;border-top:5px solid #e60000;color:#fff}
+html[data-tema="oscuro"] #login-titulo{color:#fff!important}
+html[data-tema="oscuro"] hr{border-color:#777}
+html[data-tema="oscuro"] .cg-fondo{background:rgba(0,0,0,.88)}
+html[data-tema="oscuro"] .cg-dialogo{background:#111;color:#fff;border:2px solid #8a8a8a;border-top:5px solid #e60000}
+html[data-tema="oscuro"] .cg-dialogo h3{color:#fff}
+html[data-tema="oscuro"] .cg-parametro.arriba{background:#5c0000;color:#fff;border:3px solid #ff3333}
+html[data-tema="oscuro"] .cg-parametro.dentro{background:#064d24;color:#fff;border:3px solid #2ee06f}
+html[data-tema="oscuro"] .cg-parametro.sin-parametro{background:#222;color:#f0f0f0;border:2px solid #9a9a9a}
+html[data-tema="oscuro"] .campo-falta{border:3px solid #ff3333!important;background:#5c0000!important;color:#fff}
+html[data-tema="oscuro"] .temp-cell.campo-falta-wrap{border-color:#ff3333;background:#3d0000}
+html[data-tema="oscuro"] .de-ultima{border:3px solid #64b5f6!important;background:#0a2a4d!important;color:#fff}
+html[data-tema="oscuro"] .de-ultima-wrap::after{color:#bbdefb}
+html[data-tema="oscuro"] .de-kara{border:3px solid #2ee06f!important;background:#063d1e!important;color:#fff}
+html[data-tema="oscuro"] .temp-cell.de-kara-wrap{border-color:#2ee06f;background:#063d1e}
+html[data-tema="oscuro"] .de-kara-wrap::after{color:#b9ffd2}
+html[data-tema="oscuro"] .hist-main{background:#1a1a1a;color:#fff}
+html[data-tema="oscuro"] .hist-abrir{color:#ffb3b3}
+html[data-tema="oscuro"] .leyenda-estados{color:#e0e0e0}
+html[data-tema="oscuro"] .estado-circulo{border:2px solid #fff}
+html[data-tema="oscuro"] .dias-cubiertos.rojo{color:#ff5252}
+html[data-tema="oscuro"] .dias-cubiertos.amarillo{color:#ffd740}
+html[data-tema="oscuro"] .dias-cubiertos.verde{color:#69f0ae}
+html[data-tema="oscuro"] .cg-switch{background:#1a1a1a;border:2px solid #8a8a8a;color:#fff}
+html[data-tema="oscuro"] .cg-fila{border:2px solid #8a8a8a}
+html[data-tema="oscuro"] svg[aria-label^="Trazo"]{background:#1a1a1a!important}
+/* La réplica FOR-021 es papel blanco del formato: no se oscurece. */
