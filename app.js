@@ -879,6 +879,7 @@ $('registrar-form').addEventListener('submit', async (e) => {
       notes: [$('reg-notas').value.trim(),
         `Registro del día: ${coronasDetalle}; ` +
         `inventario tambos 46K ${$('rd-inv-46k').value || '—'}, NTX ${$('rd-inv-ntx').value || '—'}, 25000 ${$('rd-inv-25000').value || '—'}; ` +
+        `entradas tambos 46K ${($('rd-ent-46k')||{}).value || 0}, NTX ${($('rd-ent-ntx')||{}).value || 0}, 25000 ${($('rd-ent-25000')||{}).value || 0}; ` +
         `medidas (${$('rd-unidad').value}) trasvase ${$('rd-med-trasvase').value || '—'}, coronas ${$('rd-med-coronas').value || '—'}, ` +
         `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
         `existencias kg trasvase ${($('rd-med-trasvase-kg')||{}).value || '—'}, coronas ${($('rd-med-coronas-kg')||{}).value || '—'}, ` +

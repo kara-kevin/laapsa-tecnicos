@@ -38,7 +38,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=65">
+<link rel="stylesheet" href="styles.css?v=66">
 </head>
 <body>
 <header class="topbar">
@@ -82,7 +82,7 @@
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <a id="descargar-apk-btn" class="btn btn-yellow" href="LAAPSA-Tecnico.apk" download style="width:100%;text-decoration:none">Descargar APK (Android)</a>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v65</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-20 · v66</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -262,6 +262,12 @@
             <div><label for="rd-inv-46k">Tambos 46K</label><input id="rd-inv-46k" type="number" inputmode="decimal" min="0" step="any" required></div>
             <div><label for="rd-inv-ntx">Tambos NTX</label><input id="rd-inv-ntx" type="number" inputmode="decimal" min="0" step="any" required></div>
             <div><label for="rd-inv-25000">Tambos 25000</label><input id="rd-inv-25000" type="number" inputmode="decimal" min="0" step="any" required></div>
+          </div>
+          <p class="muted small">Tambos que entraron al almacén desde el corte anterior (para el balance de masas del Compendio). Si no entró ninguno, deja 0.</p>
+          <div class="grid3">
+            <div><label for="rd-ent-46k">Entraron 46K</label><input id="rd-ent-46k" type="number" inputmode="decimal" min="0" step="any" value="0"></div>
+            <div><label for="rd-ent-ntx">Entraron NTX</label><input id="rd-ent-ntx" type="number" inputmode="decimal" min="0" step="any" value="0"></div>
+            <div><label for="rd-ent-25000">Entraron 25000</label><input id="rd-ent-25000" type="number" inputmode="decimal" min="0" step="any" value="0"></div>
           </div>
 
           <h3 id="rd-sec-medidas">Medidas de hoy</h3>
@@ -595,15 +601,15 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=65"></script>
-<script src="app.js?v=65"></script>
-<script src="usuarios.js?v=65"></script>
-<script src="permisos.js?v=65"></script>
-<script src="modulos.js?v=65"></script>
-<script src="preregistro.js?v=65"></script>
-<script src="zafra-anterior.js?v=65"></script>
-<script src="reportes.js?v=65"></script>
-<script src="compendio.js?v=65"></script>
+<script src="config.js?v=66"></script>
+<script src="app.js?v=66"></script>
+<script src="usuarios.js?v=66"></script>
+<script src="permisos.js?v=66"></script>
+<script src="modulos.js?v=66"></script>
+<script src="preregistro.js?v=66"></script>
+<script src="zafra-anterior.js?v=66"></script>
+<script src="reportes.js?v=66"></script>
+<script src="compendio.js?v=66"></script>
 <script>
   /* Auto-actualización (Kevin 20/12: se quedó en v48): al abrir y al
    * volver de segundo plano se revisa, sin caché, si el index.html

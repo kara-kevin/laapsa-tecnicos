@@ -160,6 +160,40 @@ function compParseInventario(notes) {
   const r = { '46K': n(inv[1]), NTX: n(inv[2]), BR25000: n(inv[3]) };
   return (r['46K'] === null && r.NTX === null && r.BR25000 === null) ? null : r;
 }
+
+/* Balance de masas (Kevin 20/12/2026): consumo = existencia total
+ * del corte anterior - existencia total de este corte + entradas.
+ * Existencia total = tambos de almacén en kg + lo que queda sin
+ * consumir en trasvase, coronas, transmisión y tanques Farval. */
+const COMP_KG_TAMBO = { '46K': 180, NTX: 190, BR25000: 180 };
+function compSistemasKg(notes) {
+  const t = notes || '';
+  const num = (re) => { const m = re.exec(t); return m ? parseFloat(m[1].replace(',', '.')) : null; };
+  let total = null;
+  const suma = (v) => { if (v !== null && !isNaN(v)) total = (total || 0) + v; };
+  const ex = /existencias kg trasvase\s*([0-9]+(?:[.,][0-9]+)?|—),\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 1\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 2\s*([0-9]+(?:[.,][0-9]+)?|—)/i.exec(t);
+  if (ex) { [1,2,3,4].forEach((i) => { if (ex[i] !== '—') suma(parseFloat(ex[i].replace(',', '.'))); }); return total; }
+  suma(num(/trasvase\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma(num(/(?:^|[,;]\s*)coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma(num(/Farval 1(?: y 2)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma(num(/Farval 2\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma(num(/transmisi[oó]n\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  return total;
+}
+function compExistenciaTotal(c) {
+  const inv = compParseInventario(c.notes);
+  if (!inv) return null;
+  let total = 0, hay = false;
+  Object.entries(inv).forEach(([k, v]) => { if (v !== null) { total += v * COMP_KG_TAMBO[k]; hay = true; } });
+  const sis = compSistemasKg(c.notes);
+  if (sis !== null) { total += sis; hay = true; }
+  return hay ? total : null;
+}
+function compEntradasKg(c) {
+  const m = /entradas tambos 46K\s*([0-9]+(?:[.,][0-9]+)?),\s*NTX\s*([0-9]+(?:[.,][0-9]+)?),\s*25000\s*([0-9]+(?:[.,][0-9]+)?)/i.exec(c.notes || '');
+  if (!m) return null;
+  return parseFloat(m[1]) * 180 + parseFloat(m[2]) * 190 + parseFloat(m[3]) * 180;
+}
 async function loadCompendio() {
   const el = $('compendio-out');
   if (!el) return;
@@ -253,6 +287,28 @@ async function loadCompendio() {
         semaforo = dif <= 0 ? 'verde' : (pct <= 10 ? 'amarillo' : 'rojo');
         difTxt = `${dif > 0 ? '+' : ''}${Math.round(dif * 10) / 10} kg (${pct > 0 ? '+' : ''}${Math.round(pct * 10) / 10}%)`;
       }
+      /* Balance de masas entre cortes. */
+      const cortes = mios.filter((r) => compExistenciaTotal(r) !== null)
+        .sort((a, b) => String(a.capture_date).localeCompare(String(b.capture_date)));
+      const corteActual = cortes.filter((r) => r.capture_date <= sabado).pop() || null;
+      const corteAnterior = cortes.filter((r) => r.capture_date < domingo).pop() || null;
+      const entradasEntre = (desde, hasta) => {
+        let s = 0, hay = false;
+        mios.filter((r) => r.capture_date > desde && r.capture_date <= hasta).forEach((r) => {
+          const e = compEntradasKg(r); if (e !== null) { s += e; hay = true; }
+        });
+        return hay ? s : null;
+      };
+      let balanceSemana = null, balanceFecha = null, balanceNota = '';
+      if (corteActual && corteAnterior) {
+        const ent = entradasEntre(corteAnterior.capture_date, corteActual.capture_date);
+        balanceSemana = compExistenciaTotal(corteAnterior) - compExistenciaTotal(corteActual) + (ent || 0);
+        balanceNota = `cortes ${corteAnterior.capture_date} → ${corteActual.capture_date}${ent === null ? ', sin entradas registradas (se asume 0)' : `, entradas ${Math.round(ent)} kg`}`;
+      }
+      if (corteActual && cortes.length && cortes[0].capture_date < corteActual.capture_date) {
+        const ent = entradasEntre(cortes[0].capture_date, corteActual.capture_date);
+        balanceFecha = compExistenciaTotal(cortes[0]) - compExistenciaTotal(corteActual) + (ent || 0);
+      }
       const invs = mios.filter((r) => compParseInventario(r.notes))
         .sort((a, b) => String(a.capture_date).localeCompare(String(b.capture_date)));
       const inv = invs.length ? compParseInventario(invs[invs.length - 1].notes) : null;
@@ -272,6 +328,8 @@ async function loadCompendio() {
         <tr><td>Coronas cambiadas a la fecha</td><td colspan="2"><strong>${camb && camb.hay ? camb.coronas : '—'}</strong></td></tr>
         <tr><td>Existencia 46K</td><td colspan="2"><strong>${inv && inv['46K'] !== null ? inv['46K'] + ' tambos' : '—'}</strong></td></tr>
         <tr><td>Existencia NTX</td><td colspan="2"><strong>${inv && inv.NTX !== null ? inv.NTX + ' tambos' : '—'}</strong></td></tr>
+        <tr><td>Balance semana (masas)</td><td colspan="2"><strong>${balanceSemana === null ? '<span class="muted">faltan cortes</span>' : fmt(balanceSemana)}</strong>${balanceNota ? ` <span class="muted small">(${balanceNota})</span>` : ''}</td></tr>
+        <tr><td>Balance a la fecha (masas)</td><td colspan="2"><strong>${balanceFecha === null ? '<span class="muted">faltan cortes</span>' : fmt(balanceFecha)}</strong></td></tr>
         <tr><td>Existencia BR25000</td><td colspan="2"><strong>${inv && inv.BR25000 !== null ? inv.BR25000 + ' tambos' : '—'}</strong>${invFecha ? ` <span class="muted small">(inventario del ${invFecha})</span>` : ''}</td></tr>
         </tbody></table></div>`;
     }).join('');
