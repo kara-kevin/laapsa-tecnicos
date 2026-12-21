@@ -396,7 +396,10 @@ function esErrorFkPerfil(e) {
 
 /* Insert one row; on duplicate client_uuid (23505) treat as success (idempotent retry). */
 async function sbInsert(table, row) {
-  const { data, error } = await sb.from(table).insert(row).select().single();
+  /* Sin .select(): pedir la fila de vuelta exige politica SELECT y
+   * Ramiro (20/12/2026) quedo con 40 temperaturas sin subir por
+   * "new row violates row-level security" aunque el insert era suyo. */
+  const { data, error } = await sb.from(table).insert(row);
   if (error) {
     if (error.code === '23505') return { data: row, dup: true };
     throw error;
@@ -425,6 +428,9 @@ async function flushOutbox() {
       if (item.testOnly) continue; // local test data, never syncs
       try {
         let payload = { ...item.payload };
+        /* Pendientes guardados sin sesion traen technician_id nulo y
+         * RLS los rechaza: al subir son del usuario en sesion. */
+        if ('technician_id' in payload && currentUser) payload.technician_id = currentUser.id;
         // Reparar pendientes viejos guardados sin ingenio_id (mapeo
         // nombre->id fallaba): se resuelve desde el registro local /
         // snapshot del mismo día y se persiste en la cola.
