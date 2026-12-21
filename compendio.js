@@ -401,11 +401,19 @@ async function loadCompendio() {
       const dif = (realFechaCh === null && realFechaCor === null) ? null
         : ((realFechaCh || 0) + (realFechaCor || 0)) - ((progFechaCh || 0) + (progFechaCor || 0));
       const progTotal = (progFechaCh || 0) + (progFechaCor || 0);
+      /* BR25000 siempre en litros (Kevin 21/12/2026): si todo lo que
+       * LAAPSA lubrica en el ingenio es BR, la diferencia global y
+       * las entradas del balance también van en litros. */
+      const lubsDif = (typeof lubricantesDeIngenio === 'function')
+        ? lubricantesDeIngenio(nombre) : {};
+      const appsDif = Object.values(lubsDif).filter(Boolean);
+      const todoBRDif = appsDif.length > 0 && appsDif.every((l) => l === 'BR25000');
+      const difVisible = todoBRDif ? dif / 0.892 : dif;
       let semaforo = 'gris', difTxt = 'sin programa o sin reporte';
       if (dif !== null && progTotal > 0) {
         const pct = dif / progTotal * 100;
         semaforo = dif <= 0 ? 'verde' : (pct <= 10 ? 'amarillo' : 'rojo');
-        difTxt = `${dif > 0 ? '+' : ''}${Math.round(dif * 10) / 10} kg (${pct > 0 ? '+' : ''}${Math.round(pct * 10) / 10}%)`;
+        difTxt = `${dif > 0 ? '+' : ''}${Math.round(difVisible * 10) / 10} ${todoBRDif ? 'litros' : 'kg'} (${pct > 0 ? '+' : ''}${Math.round(pct * 10) / 10}%)`;
       }
       /* Balance de masas entre cortes. */
       const cortes = mios.filter((r) => compExistenciaTotal(r) !== null)
@@ -423,7 +431,7 @@ async function loadCompendio() {
       if (corteActual && corteAnterior) {
         const ent = entradasEntre(corteAnterior.capture_date, corteActual.capture_date);
         balanceSemana = compExistenciaTotal(corteAnterior) - compExistenciaTotal(corteActual) + (ent || 0);
-        balanceNota = `cortes ${corteAnterior.capture_date} → ${corteActual.capture_date}${ent === null ? ', sin entradas registradas (se asume 0)' : `, entradas ${Math.round(ent)} kg`}`;
+        balanceNota = `cortes ${corteAnterior.capture_date} → ${corteActual.capture_date}${ent === null ? ', sin entradas registradas (se asume 0)' : `, entradas ${Math.round(todoBRDif ? ent / 0.892 : ent)} ${todoBRDif ? 'litros' : 'kg'}`}`;
       }
       if (corteActual && cortes.length && cortes[0].capture_date < corteActual.capture_date) {
         const ent = entradasEntre(cortes[0].capture_date, corteActual.capture_date);

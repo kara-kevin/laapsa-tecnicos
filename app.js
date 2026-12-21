@@ -1273,7 +1273,11 @@ async function loadConsumosHoy() {
     } catch (e) { /* sin canónico local */ }
 
     const porIngenio = fusionarConsumosHoy(capturas, consumos);
-    let totCh = 0, totCor = 0, totTra = 0, conReporte = 0;
+    /* Totales sin mezclar unidades: el BR25000 siempre en litros,
+     * lo demás en kg (Kevin 21/12/2026). */
+    const totKg = { chumaceras: 0, coronas: 0, transmisiones: 0 };
+    const totLitrosBR = { chumaceras: 0, coronas: 0, transmisiones: 0 };
+    let conReporte = 0;
     const filas = INGENIOS.map((ing) => {
       const nombre = ingenioKey(ing);
       const r = porIngenio.get(normTexto(nombre));
@@ -1282,14 +1286,21 @@ async function loadConsumosHoy() {
         return `<tr class="sin-reporte"><td><span class="estado-circulo gris"></span> ${esc(nombre)}</td><td colspan="3" class="muted">sin reporte hoy</td></tr>`;
       }
       conReporte++;
-      if (kg.chumaceras !== null) totCh += kg.chumaceras;
-      if (kg.coronas !== null) totCor += kg.coronas;
-      if (kg.transmisiones !== null) totTra += kg.transmisiones;
       const lubsHoy = lubricantesDeIngenio(nombre);
+      ['chumaceras', 'coronas', 'transmisiones'].forEach((sistema) => {
+        if (kg[sistema] === null) return;
+        if (esLubricanteBR(lubsHoy[sistema])) totLitrosBR[sistema] += kg[sistema] / DENSIDAD_BR25000;
+        else totKg[sistema] += kg[sistema];
+      });
       const fmt = (v, sistema) => v === null ? '—' : fmtKgVisible(v, lubsHoy[sistema]);
       return `<tr><td><span class="estado-circulo verde"></span> <strong>${esc(nombre)}</strong><div class="muted small">${esc(r.technician_name || '')}${r.hora ? ' · ' + horaMXde(r.hora) : ''}</div></td><td><strong>${fmt(kg.chumaceras, 'chumaceras')}</strong></td><td><strong>${fmt(kg.coronas, 'coronas')}</strong></td><td><strong>${fmt(kg.transmisiones, 'transmisiones')}</strong></td></tr>`;
     }).join('');
-    el.innerHTML = `<table class="tabla-consumos tabla-hoy"><thead><tr><th>Ingenio</th><th>Chumaceras</th><th>Coronas</th><th>Transmisiones abiertas</th></tr></thead><tbody>${filas}</tbody><tfoot><tr><td>Total del día en kg (${conReporte} con reporte; BR25000 arriba en litros)</td><td><strong>${Math.round(totCh * 10) / 10} kg</strong></td><td><strong>${Math.round(totCor * 10) / 10} kg</strong></td><td><strong>${Math.round(totTra * 10) / 10} kg</strong></td></tr></tfoot></table>`;
+    const fmtTot = (sistema) => {
+      const partes = [`${Math.round(totKg[sistema] * 10) / 10} kg`];
+      if (totLitrosBR[sistema] > 0) partes.push(`+ ${Math.round(totLitrosBR[sistema] * 10) / 10} litros BR`);
+      return partes.join('<br>');
+    };
+    el.innerHTML = `<table class="tabla-consumos tabla-hoy"><thead><tr><th>Ingenio</th><th>Chumaceras</th><th>Coronas</th><th>Transmisiones abiertas</th></tr></thead><tbody>${filas}</tbody><tfoot><tr><td>Total del día (${conReporte} con reporte; BR25000 en litros)</td><td><strong>${fmtTot('chumaceras')}</strong></td><td><strong>${fmtTot('coronas')}</strong></td><td><strong>${fmtTot('transmisiones')}</strong></td></tr></tfoot></table>`;
   } catch (e) {
     el.innerHTML = `<p class="muted small">No se pudieron cargar los consumos de hoy (${esc(e.message || e)}).</p>`;
   }
