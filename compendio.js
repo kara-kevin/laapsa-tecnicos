@@ -462,6 +462,13 @@ async function loadCompendio() {
         (porLubricante[ap.lubricante] = porLubricante[ap.lubricante] || []).push(ap);
       });
       const fmt1 = (v) => Math.round(v * 10) / 10;
+      /* El BR25000 siempre se cuenta en litros, no en kilos
+       * (Kevin 21/12/2026): por dentro todo sigue en kg y solo
+       * se convierte al mostrar (÷ densidad 0.892). */
+      const enUnidad = (kg, lubricante) => lubricante === 'BR25000' ? kg / 0.892 : kg;
+      const unidadDe = (lubricante) => lubricante === 'BR25000' ? 'litros' : 'kg';
+      const fmtAp = (v, lubricante) => v === null || v === undefined
+        ? '—' : `${fmt1(enUnidad(v, lubricante))} ${unidadDe(lubricante)}`;
       const filasAlcanza = aplicaciones.map((ap) => {
         const prom = promedio7[ap.clave];
         const tambos = inv ? inv[ap.lubricante === 'Viscopren' ? 'NTX' : ap.lubricante] : null;
@@ -485,28 +492,32 @@ async function loadCompendio() {
           : diasAlcanza < 7 ? 'rojo' : diasAlcanza <= 14 ? 'amarillo' : 'verde';
         const detalle = diasAlcanza === null
           ? (kgStock === null ? 'stock sin registrar' : 'sin consumo en los últimos 7 días')
-          : `promedio ${fmt1(prom.kgDia)} kg/día (${prom.dias} día${prom.dias === 1 ? '' : 's'} de registro) · stock ${fmt1(kgStock)} kg` +
-            (kgSistemas !== null ? ` · sistemas ${fmt1(kgSistemas)} kg` : '') +
+          : `promedio ${fmt1(enUnidad(prom.kgDia, ap.lubricante))} ${unidadDe(ap.lubricante)}/día (${prom.dias} día${prom.dias === 1 ? '' : 's'} de registro) · stock ${fmtAp(kgStock, ap.lubricante)}` +
+            (kgSistemas !== null ? ` · sistemas ${fmtAp(kgSistemas, ap.lubricante)}` : '') +
             (kgAlmacenTotal !== null ? ` · almacén ${tambos} tambo(s)${compartido ? ' (compartido)' : ''}` : '');
         return `<tr><td>Alcanza ${esc(NOMBRE_LUB[ap.lubricante] || ap.lubricante)} · ${ap.nombre}</td><td colspan="2">${diasAlcanza === null ? '—' : `<span class="estado-circulo ${color}"></span> <strong>${fmt1(diasAlcanza)} días</strong>`} <span class="muted small">(${esc(detalle)})</span></td></tr>`;
       }).join('');
-      const fila = (label, p, r) => `<tr><td>${label}</td><td>${prog ? fmt(p) : '<span class="muted">sin programa</span>'}</td><td><strong>${r === null ? '<span class="muted">sin reporte</span>' : fmt(r)}</strong></td></tr>`;
+      const fila = (label, p, r, lubricante) => `<tr><td>${label}</td><td>${prog ? fmtAp(p, lubricante) : '<span class="muted">sin programa</span>'}</td><td><strong>${r === null ? '<span class="muted">sin reporte</span>' : fmtAp(r, lubricante)}</strong></td></tr>`;
+      /* Balance en litros solo si todo lo que lubrica LAAPSA en el
+       * ingenio es BR25000; si mezcla lubricantes va en kg. */
+      const todoBR = aplicaciones.length > 0 && aplicaciones.every((ap) => ap.lubricante === 'BR25000');
+      const fmtBalance = (v) => todoBR ? fmtAp(v, 'BR25000') : fmt(v);
       return `<div class="card">
         <h3 style="margin-top:0"><span class="estado-circulo ${semaforo}"></span> ${esc(nombre)}</h3>
-        <p class="muted small">Semana ${domingo} al ${sabado}${primera ? ` · primera captura en la app: ${primera} (${diasFecha} días a la fecha)` : ' · sin capturas en la app'}${prog ? (semanaNum && semanaNum >= 1 ? ` · semana ${semanaNum} del ingenio · programa de la semana: chumaceras ${prog.chumaceras ? fmt(progSemCh) : 'no lubrica LAAPSA'}, coronas ${fmt(progSemCor)}` : ' · semana de programa sin determinar (sin capturas)') : ' · sin programa en el Excel'}</p>
+        <p class="muted small">Semana ${domingo} al ${sabado}${primera ? ` · primera captura en la app: ${primera} (${diasFecha} días a la fecha)` : ' · sin capturas en la app'}${prog ? (semanaNum && semanaNum >= 1 ? ` · semana ${semanaNum} del ingenio · programa de la semana: chumaceras ${prog.chumaceras ? fmtAp(progSemCh, lubsIng.chumaceras) : 'no lubrica LAAPSA'}, coronas ${fmtAp(progSemCor, lubsIng.coronas)}` : ' · semana de programa sin determinar (sin capturas)') : ' · sin programa en el Excel'}</p>
         <table class="tabla-consumos tabla-compendio"><thead><tr><th></th><th>Programa</th><th>Real</th></tr></thead><tbody>
-        ${fila('Consumo chumaceras semana', progSemCh, realSemCh)}
-        ${fila('Consumo chumaceras a la fecha', progFechaCh, realFechaCh)}
-        ${fila('Consumo coronas semana', progSemCor, realSemCor)}
-        ${fila('Consumo coronas a la fecha', progFechaCor, realFechaCor)}
+        ${fila('Consumo chumaceras semana', progSemCh, realSemCh, lubsIng.chumaceras)}
+        ${fila('Consumo chumaceras a la fecha', progFechaCh, realFechaCh, lubsIng.chumaceras)}
+        ${fila('Consumo coronas semana', progSemCor, realSemCor, lubsIng.coronas)}
+        ${fila('Consumo coronas a la fecha', progFechaCor, realFechaCor, lubsIng.coronas)}
         <tr><td>Diferencia global de consumo</td><td colspan="2"><span class="estado-circulo ${semaforo}"></span> <strong>${esc(difTxt)}</strong></td></tr>
         <tr><td>Chumaceras cambiadas a la fecha</td><td colspan="2"><strong>${camb && camb.hay ? camb.chumaceras : '—'}</strong></td></tr>
         <tr><td>Coronas cambiadas a la fecha</td><td colspan="2"><strong>${camb && camb.hay ? camb.coronas : '—'}</strong></td></tr>
         <tr><td>Existencia 46K</td><td colspan="2"><strong>${inv && inv['46K'] !== null ? inv['46K'] + ' tambos' : '—'}</strong></td></tr>
         <tr><td>Existencia NTX</td><td colspan="2"><strong>${inv && inv.NTX !== null ? inv.NTX + ' tambos' : '—'}</strong></td></tr>
-        <tr><td>Balance semana (masas)</td><td colspan="2"><strong>${balanceSemana === null ? '<span class="muted">faltan cortes</span>' : fmt(balanceSemana)}</strong>${balanceNota ? ` <span class="muted small">(${balanceNota})</span>` : ''}</td></tr>
-        <tr><td>Balance a la fecha (masas)</td><td colspan="2"><strong>${balanceFecha === null ? '<span class="muted">faltan cortes</span>' : fmt(balanceFecha)}</strong></td></tr>
-        <tr><td>Existencia BR25000</td><td colspan="2"><strong>${inv && inv.BR25000 !== null ? inv.BR25000 + ' tambos' : '—'}</strong>${invFecha ? ` <span class="muted small">(inventario del ${invFecha})</span>` : ''}</td></tr>
+        <tr><td>Balance semana (masas)</td><td colspan="2"><strong>${balanceSemana === null ? '<span class="muted">faltan cortes</span>' : fmtBalance(balanceSemana)}</strong>${balanceNota ? ` <span class="muted small">(${balanceNota})</span>` : ''}</td></tr>
+        <tr><td>Balance a la fecha (masas)</td><td colspan="2"><strong>${balanceFecha === null ? '<span class="muted">faltan cortes</span>' : fmtBalance(balanceFecha)}</strong></td></tr>
+        <tr><td>Existencia BR25000</td><td colspan="2"><strong>${inv && inv.BR25000 !== null ? inv.BR25000 + ' tambos (' + fmt1(inv.BR25000 * 200) + ' litros)' : '—'}</strong>${invFecha ? ` <span class="muted small">(inventario del ${invFecha})</span>` : ''}</td></tr>
         ${filasAlcanza}
         </tbody></table></div>`;
     }).join('');
