@@ -79,6 +79,40 @@ function lubricantesDeIngenio(key) {
   const nombre = normTexto(String(key || '').split('·')[0]);
   return LUBRICANTE_POR_INGENIO[nombre] || { chumaceras: '46K', coronas: '46K' };
 }
+/* El BR25000 siempre se cuenta en litros, no en kilos (Kevin
+ * 21/12/2026, en toda la app y reportes). Interno y BD siguen en
+ * kg; la conversión es solo de entrada/salida: mostrar kg ÷ 0.892
+ * = litros, capturar litros × 0.892 = kg. Tambo BR = 200 litros. */
+const DENSIDAD_BR25000 = 0.892;
+function esLubricanteBR(lubricante) {
+  return normTexto(lubricante || '').includes('25000');
+}
+function lubricanteDeAplicacion(ingenio, sistema) {
+  const lubs = lubricantesDeIngenio(ingenio || '');
+  return lubs[sistema] || null;
+}
+function unidadDeLubricante(lubricante) {
+  return esLubricanteBR(lubricante) ? 'litros' : 'kg';
+}
+function kgAUnidadVisible(kg, lubricante) {
+  if (kg === null || kg === undefined || isNaN(Number(kg))) return null;
+  return esLubricanteBR(lubricante) ? Number(kg) / DENSIDAD_BR25000 : Number(kg);
+}
+function unidadVisibleAKg(valor, lubricante) {
+  if (valor === null || valor === undefined || valor === '' || isNaN(Number(valor))) return null;
+  return esLubricanteBR(lubricante) ? Number(valor) * DENSIDAD_BR25000 : Number(valor);
+}
+/* «10.1 litros» si la aplicación usa BR25000, «9.0 kg» si no. */
+function fmtKgVisible(kg, lubricante, decimales = 1) {
+  const v = kgAUnidadVisible(kg, lubricante);
+  if (v === null) return '—';
+  return `${v.toFixed(decimales)} ${unidadDeLubricante(lubricante)}`;
+}
+function fmtKgDiaVisible(kgDia, lubricante, decimales = 1) {
+  const v = kgAUnidadVisible(kgDia, lubricante);
+  if (v === null) return '—';
+  return `${v.toFixed(decimales)} ${unidadDeLubricante(lubricante)}/día`;
+}
 const PUMPS_DEFAULT = ['Bomba 1', 'Bomba 2'];
 const PUMPS_PANUCO = ['Bomba para molinos 1 y 2', 'Bomba para molinos 3, 4 y 5', 'Bomba auxiliar 1', 'Bomba auxiliar 2'];
 // Temperaturas en TODOS los ingenios (Kevin, 15/12/2026): cada ingenio
@@ -722,12 +756,41 @@ function buildSelectors() {
   $('reg-fecha').value = todayMX();
   const anFecha = $('an-fecha'); if (anFecha) anFecha.value = todayMX();
   $('hoy-fecha').textContent = todayMX();
+  rdActualizarUnidadesBR();
   updatePumpOptions();
   buildTempGrid();
+}
+/* Etiquetas de consumo de Registro del día según lubricante: el
+ * BR25000 se captura y se ve en litros, lo demás en kg (Kevin
+ * 21/12/2026). El valor del campo es la unidad visible; al guardar
+ * se convierte a kg interno. */
+function rdActualizarUnidadesBR() {
+  const ing = currentIngenio();
+  const lubs = lubricantesDeIngenio(ing ? ingenioKey(ing) : '');
+  const poner = (id, texto) => {
+    const lab = document.querySelector(`label[for="${id}"]`);
+    if (lab) lab.textContent = texto;
+  };
+  poner('reg-consumo-dia', `Consumo del día chumaceras (${unidadDeLubricante(lubs.chumaceras)})`);
+  poner('rd-consumo-coronas', `Consumo del día coronas (${unidadDeLubricante(lubs.coronas)})`);
+  poner('rd-consumo-transmisiones',
+    `Consumo transmisiones abiertas (${unidadDeLubricante(lubs.transmisiones)}, opcional — solo Ameca)`);
+  const presentes = [lubs.chumaceras, lubs.coronas, lubs.transmisiones].filter(Boolean);
+  const todoBR = presentes.length > 0 && presentes.every((l) => esLubricanteBR(l));
+  poner('rd-consumo-calc',
+    `Consumo calculado total (${todoBR ? 'litros/día' : 'kg/día'}, de Consumo del día)`);
+  const cor = $('rd-consumo-coronas');
+  if (cor) cor.placeholder = `${unidadDeLubricante(lubs.coronas) === 'litros' ? 'Litros' : 'Kg'} de coronas del reporte (no la medida en cm)`;
+  const nota = $('rd-consumo-nota');
+  if (nota) nota.textContent = 'Si aún no mediste en Consumo del día, escribe el consumo del día ' +
+    (presentes.some((l) => esLubricanteBR(l))
+      ? 'en la unidad de cada aplicación (BR25000 en litros, lo demás en kg).'
+      : 'en kg.') + ' Sin este dato no se puede guardar.';
 }
 $('reg-ingenio').addEventListener('change', () => {
   const ing = INGENIOS.find((i) => ingenioKey(i) === $('reg-ingenio').value);
   if (ing) $('reg-tecnico').value = ing.tecnico || '';
+  rdActualizarUnidadesBR();
   updatePumpOptions();
   buildTempGrid();
   if (typeof rdBuildChecklist === 'function') rdBuildChecklist();
@@ -851,6 +914,25 @@ $('registrar-form').addEventListener('submit', async (e) => {
     const ingenioId = ingenioIdByKey(ingenioKey(ing));
     const clientUuid = uuid();
     const coronasModo = $('rd-coronas-modo').value;
+    /* Campos en unidad visible (BR25000 en litros): a kg interno. */
+    const lubsRD = lubricantesDeIngenio(ingenioKey(ing));
+    const aKgRD = (id, sistema) => {
+      const el = $(id);
+      if (!el || el.value === '' || el.value === null || el.value === undefined) return null;
+      const kg = unidadVisibleAKg(el.value, lubsRD[sistema]);
+      return kg === null ? null : Math.round(kg * 10) / 10;
+    };
+    const consumoChKg = aKgRD('reg-consumo-dia', 'chumaceras');
+    const consumoCorKg = aKgRD('rd-consumo-coronas', 'coronas');
+    const consumoTraKg = aKgRD('rd-consumo-transmisiones', 'transmisiones');
+    const presentesRD = [lubsRD.chumaceras, lubsRD.coronas, lubsRD.transmisiones].filter(Boolean);
+    const todoBRRD = presentesRD.length > 0 && presentesRD.every((l) => esLubricanteBR(l));
+    const consumoCalcKg = (() => {
+      const el = $('rd-consumo-calc');
+      if (!el || el.value === '') return null;
+      const kg = todoBRRD ? unidadVisibleAKg(el.value, 'BR25000') : Number(el.value);
+      return kg === null || isNaN(kg) ? null : Math.round(kg * 10) / 10;
+    })();
     const coronasDetalle = coronasModo === 'tiempo'
       ? `coronas por tiempo (sin válvulas dosificadoras; bombeo regulado con válvulas de aguja), ` +
         `trabajo ${tiempoMinutosTexto($('rd-coronas-trabajo').value)}, descanso/paro ${tiempoMinutosTexto($('rd-coronas-descanso').value)}`
@@ -874,7 +956,7 @@ $('registrar-form').addEventListener('submit', async (e) => {
       leaks: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('fuga'),
       corona_contamination: typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('corona'),
       mechanical_ok: !(typeof rdChecklistAlgunSi === 'function' && rdChecklistAlgunSi('mecanico')),
-      consumption_day_kg: $('reg-consumo-dia').value ? Number($('reg-consumo-dia').value) : null,
+      consumption_day_kg: consumoChKg,
       consumption_previous_day_kg: null,
       notes: [$('reg-notas').value.trim(),
         `Registro del día: ${coronasDetalle}; ` +
@@ -890,8 +972,8 @@ $('registrar-form').addEventListener('submit', async (e) => {
           const lub = (typeof lubricantesDeIngenio === 'function' ? lubricantesDeIngenio(ingenioKey(ing)).transmisiones : null) || '46K';
           const kg = (typeof cgFactorKgCm === 'function') ? cm * cgFactorKgCm('tambor', lub) : cm * 2.345;
           return `transmisión medida ${v} ${$('rd-unidad').value}, existencia kg ${Math.round(kg * 10) / 10}; `; })() +
-        `consumo chumaceras ${$('reg-consumo-dia').value || '—'} kg, coronas ${($('rd-consumo-coronas')||{}).value || '—'} kg, transmisiones ${($('rd-consumo-transmisiones')||{}).value || '—'} kg; ` +
-        `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día; ` +
+        `consumo chumaceras ${consumoChKg ?? '—'} kg, coronas ${consumoCorKg ?? '—'} kg, transmisiones ${consumoTraKg ?? '—'} kg; ` +
+        `consumo calculado ${consumoCalcKg ?? '—'} kg/día; ` +
         `parámetro chumaceras: ${(($('rd-parametro-chumaceras')||{}).value || 'sin parámetro registrado').trim().replace(/[;\n]/g, ',')}; ` +
         `parámetro coronas: ${(($('rd-parametro-coronas')||{}).value || 'sin parámetro registrado').trim().replace(/[;\n]/g, ',')}.`,
         (() => { try {
@@ -900,7 +982,8 @@ $('registrar-form').addEventListener('submit', async (e) => {
           if (!reg || !reg.sistemas) return '';
           const campoRD = { chumaceras: 'reg-consumo-dia', coronas: 'rd-consumo-coronas', transmisiones: 'rd-consumo-transmisiones' };
           const det = Object.entries(reg.sistemas).map(([sis, v]) => {
-            const enRD = $(campoRD[sis]) && $(campoRD[sis]).value !== '' ? Number($(campoRD[sis]).value) : v.final;
+            const enRD = $(campoRD[sis]) && $(campoRD[sis]).value !== ''
+              ? Math.round(unidadVisibleAKg($(campoRD[sis]).value, lubsRD[sis]) * 10) / 10 : v.final;
             return `${sis}: calculado ${v.calculado} kg, reporte a mano ${v.reporte === null || v.reporte === undefined ? '—' : v.reporte + ' kg'}, final ${enRD} kg (${enRD === v.final ? v.fuente : 'ajustado en Registro del día'})`;
           }).join('; ');
           return `cotejo consumo: ${reg.estado}; ${det}.`;
@@ -1202,10 +1285,11 @@ async function loadConsumosHoy() {
       if (kg.chumaceras !== null) totCh += kg.chumaceras;
       if (kg.coronas !== null) totCor += kg.coronas;
       if (kg.transmisiones !== null) totTra += kg.transmisiones;
-      const fmt = (v) => v === null ? '—' : `${Math.round(v * 10) / 10} kg`;
-      return `<tr><td><span class="estado-circulo verde"></span> <strong>${esc(nombre)}</strong><div class="muted small">${esc(r.technician_name || '')}${r.hora ? ' · ' + horaMXde(r.hora) : ''}</div></td><td><strong>${fmt(kg.chumaceras)}</strong></td><td><strong>${fmt(kg.coronas)}</strong></td><td><strong>${fmt(kg.transmisiones)}</strong></td></tr>`;
+      const lubsHoy = lubricantesDeIngenio(nombre);
+      const fmt = (v, sistema) => v === null ? '—' : fmtKgVisible(v, lubsHoy[sistema]);
+      return `<tr><td><span class="estado-circulo verde"></span> <strong>${esc(nombre)}</strong><div class="muted small">${esc(r.technician_name || '')}${r.hora ? ' · ' + horaMXde(r.hora) : ''}</div></td><td><strong>${fmt(kg.chumaceras, 'chumaceras')}</strong></td><td><strong>${fmt(kg.coronas, 'coronas')}</strong></td><td><strong>${fmt(kg.transmisiones, 'transmisiones')}</strong></td></tr>`;
     }).join('');
-    el.innerHTML = `<table class="tabla-consumos tabla-hoy"><thead><tr><th>Ingenio</th><th>Chumaceras</th><th>Coronas</th><th>Transmisiones abiertas</th></tr></thead><tbody>${filas}</tbody><tfoot><tr><td>Total del día (${conReporte} con reporte)</td><td><strong>${Math.round(totCh * 10) / 10} kg</strong></td><td><strong>${Math.round(totCor * 10) / 10} kg</strong></td><td><strong>${Math.round(totTra * 10) / 10} kg</strong></td></tr></tfoot></table>`;
+    el.innerHTML = `<table class="tabla-consumos tabla-hoy"><thead><tr><th>Ingenio</th><th>Chumaceras</th><th>Coronas</th><th>Transmisiones abiertas</th></tr></thead><tbody>${filas}</tbody><tfoot><tr><td>Total del día en kg (${conReporte} con reporte; BR25000 arriba en litros)</td><td><strong>${Math.round(totCh * 10) / 10} kg</strong></td><td><strong>${Math.round(totCor * 10) / 10} kg</strong></td><td><strong>${Math.round(totTra * 10) / 10} kg</strong></td></tr></tfoot></table>`;
   } catch (e) {
     el.innerHTML = `<p class="muted small">No se pudieron cargar los consumos de hoy (${esc(e.message || e)}).</p>`;
   }
@@ -1309,7 +1393,9 @@ async function loadHistorial() {
     (Array.isArray(snaps) ? snaps : []).forEach((s) => agregar({
       client_uuid: null, capture_date: s.fecha || '', ingenio: s.ingenio || '',
       technician_name: s.tecnico || '', farval_pump: (s.campos || {})['reg-bomba'] || null,
-      consumption_day_kg: (s.campos || {})['reg-consumo-dia'] ?? null,
+      consumption_day_kg: (() => { const v = (s.campos || {})['reg-consumo-dia'];
+        return v === null || v === undefined || v === '' ? null
+          : Math.round(unidadVisibleAKg(v, lubricanteDeAplicacion(s.ingenio || '', 'chumaceras')) * 10) / 10; })(),
       snapshot: s, estado: 'local', guardadoAt: s.guardadoAt || '',
     }));
   } catch (e) { /* snapshot ilegible: sigue con lo demás */ }
@@ -1349,7 +1435,7 @@ async function loadHistorial() {
   const estadoTxt = { sincronizado: '✅ Sincronizado', pendiente: '⏳ Pendiente de subir', local: '📱 En este teléfono' };
   historialRowsActuales = rows;
   list.innerHTML = (avisoRemoto ? `<p class="notice warn">${esc(avisoRemoto)}</p>` : '') + (rows.length
-    ? rows.map((c, idx) => `<div class="list-item hist-item"><button class="hist-main" type="button" data-hist-idx="${idx}" aria-label="Abrir formato FOR-021 del ${esc(c.capture_date)} en ${esc(c.ingenio || '')}"><strong>${esc(c.capture_date)}</strong> · ${esc(c.ingenio || 'Ingenio —')} · ${esc(c.technician_name || '')} · Consumo día: ${c.consumption_day_kg ?? '—'} kg · ${estadoTxt[c.estado] || esc(c.estado || '')}<span class="hist-abrir">Abrir formato FOR-021 ›</span>${c.error ? `<br><span class="muted small">Error al subir: ${esc(c.error)}</span>` : ''}</button><button class="btn btn-yellow hist-descargar" type="button" data-hist-descargar="${idx}">Descargar registro</button></div>`).join('')
+    ? rows.map((c, idx) => `<div class="list-item hist-item"><button class="hist-main" type="button" data-hist-idx="${idx}" aria-label="Abrir formato FOR-021 del ${esc(c.capture_date)} en ${esc(c.ingenio || '')}"><strong>${esc(c.capture_date)}</strong> · ${esc(c.ingenio || 'Ingenio —')} · ${esc(c.technician_name || '')} · Consumo día: ${c.consumption_day_kg === null || c.consumption_day_kg === undefined ? '—' : fmtKgVisible(c.consumption_day_kg, lubricanteDeAplicacion(c.ingenio || '', 'chumaceras'))} · ${estadoTxt[c.estado] || esc(c.estado || '')}<span class="hist-abrir">Abrir formato FOR-021 ›</span>${c.error ? `<br><span class="muted small">Error al subir: ${esc(c.error)}</span>` : ''}</button><button class="btn btn-yellow hist-descargar" type="button" data-hist-descargar="${idx}">Descargar registro</button></div>`).join('')
     : 'Sin registros para ese filtro. Al guardar un Registro del día aparece aquí de inmediato.');
   list.querySelectorAll('[data-hist-idx]').forEach((btn) => btn.addEventListener('click', () => {
     const registro = historialRowsActuales[Number(btn.dataset.histIdx)];
@@ -1396,7 +1482,12 @@ function for021NombreArchivo(d) {
     .replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-+|-+$/g,'');
   return `FOR-021.${d.molinos}-${limpio}-${d.fecha || 'sin-fecha'}.pdf`;
 }
-function for021ParseNotes(notes) {
+function for021ParseNotes(notes, ingenioNombre) {
+  const lubsF = lubricantesDeIngenio(ingenioNombre || '');
+  const aVisible = (kg, sistema) => {
+    const v = kgAUnidadVisible(parseFloat(String(kg).replace(',', '.')), lubsF[sistema]);
+    return v === null ? kg : Math.round(v * 10) / 10;
+  };
   const txt = String(notes || '');
   const out = { observaciones:'', checklist:{}, tempsNT:{}, campos:{} };
   const lineas = txt.split(/\n/).map((x) => x.trim()).filter(Boolean);
@@ -1406,11 +1497,16 @@ function for021ParseNotes(notes) {
   const med = /medidas \((cm|pulgadas)\) trasvase\s*([^,;]+),\s*coronas\s*([^,;]+),\s*Farval 1\s*([^,;]+),\s*Farval 2\s*([^;]+)/i.exec(txt);
   if (med) { out.campos['rd-unidad']=med[1]; out.campos['rd-med-trasvase']=med[2].trim(); out.campos['rd-med-coronas']=med[3].trim(); out.campos['rd-med-farval1']=med[4].trim(); out.campos['rd-med-farval2']=med[5].trim(); }
   const calc = /consumo calculado\s*([0-9]+(?:[.,][0-9]+)?)/i.exec(txt);
-  if (calc) out.campos['rd-consumo-calc']=calc[1];
+  if (calc) {
+    const presentes = [lubsF.chumaceras, lubsF.coronas, lubsF.transmisiones].filter(Boolean);
+    const todoBR = presentes.length > 0 && presentes.every((l) => esLubricanteBR(l));
+    out.campos['rd-consumo-calc'] = todoBR ? aVisible(calc[1], 'chumaceras') : calc[1];
+  }
   const cons = /consumo chumaceras\s*([0-9]+(?:[.,][0-9]+)?)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i.exec(txt);
-  if (cons) { out.campos['reg-consumo-dia']=cons[1]; out.campos['rd-consumo-coronas']=cons[2]; }
+  if (cons) { out.campos['reg-consumo-dia']=aVisible(cons[1], 'chumaceras');
+    out.campos['rd-consumo-coronas']=aVisible(cons[2], 'coronas'); }
   const tra = /transmisi[oó]n(?:es)?(?:\s+abiertas)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i.exec(txt);
-  if (tra) out.campos['rd-consumo-transmisiones']=tra[1];
+  if (tra) out.campos['rd-consumo-transmisiones']=aVisible(tra[1], 'transmisiones');
   const ex = /existencias kg trasvase\s*([^,;]+),\s*coronas\s*([^,;]+),\s*Farval 1\s*([^,;]+),\s*Farval 2\s*([^;]+)/i.exec(txt);
   if (ex) { out.campos['rd-med-trasvase-kg']=ex[1].trim(); out.campos['rd-med-coronas-kg']=ex[2].trim(); out.campos['rd-med-farval1-kg']=ex[3].trim(); out.campos['rd-med-farval2-kg']=ex[4].trim(); }
   const cor = /coronas por (tiempo|ciclos).*?(?:ciclos\s*([^,;]+),)?\s*trabajo\s*([^,;]+),\s*descanso\/paro\s*([^;]+)/i.exec(txt);
@@ -1482,10 +1578,14 @@ async function for021DatosRegistro(registro) {
       if (mapaKg[k] && v !== null && v !== undefined && v !== '') campos[mapaKg[k]] = v;
     });
     const consKg = kara.consumo_dia_kg || datos.consumo_dia_kg || c.consumo_dia_kg || {};
+    const aVis = (kg, sistema) => {
+      const v = kgAUnidadVisible(kg, lubricanteDeAplicacion(ingenioNombre, sistema));
+      return v === null ? kg : Math.round(v * 10) / 10;
+    };
     if (consKg.chumaceras !== null && consKg.chumaceras !== undefined && consKg.chumaceras !== '')
-      campos['reg-consumo-dia'] = consKg.chumaceras;
+      campos['reg-consumo-dia'] = aVis(consKg.chumaceras, 'chumaceras');
     if (consKg.coronas !== null && consKg.coronas !== undefined && consKg.coronas !== '')
-      campos['rd-consumo-coronas'] = consKg.coronas;
+      campos['rd-consumo-coronas'] = aVis(consKg.coronas, 'coronas');
     if (kara.modo_medida || datos.modo_medida) campos['rd-modo-medida'] = kara.modo_medida || datos.modo_medida;
   };
   // Cola local: captura y temperaturas aún sin subir.
@@ -1525,7 +1625,7 @@ async function for021DatosRegistro(registro) {
       if (rev) aplicarDatos(rev.datos);
     } catch (e) { /* sin revisión remota */ }
   }
-  const notas = for021ParseNotes(capture.notes);
+  const notas = for021ParseNotes(capture.notes, ingenioNombre);
   campos = { ...notas.campos, ...campos };
   temps = { ...notas.tempsNT, ...temps };
   if (notas.checklistConocido) {
@@ -1592,7 +1692,9 @@ function for021Render(d) {
     const n = Number(String(v).replace(',', '.').replace(/[^0-9.\-]/g, ''));
     return Number.isFinite(n) ? n : null;
   };
-  const fmtKg = (n) => n === null ? '' : `${Math.round(n * 10) / 10} KG.`;
+  const lubsF021 = lubricantesDeIngenio(d.ingenioNombre || '');
+  const fmtKg = (n, sistema) => n === null ? ''
+    : `${Math.round(kgAUnidadVisible(n, lubsF021[sistema]) * 10) / 10} ${esLubricanteBR(lubsF021[sistema]) ? 'LITROS' : 'KG.'}`;
   // Kg de existencia: primero el kg escrito en el reporte (Kara); si no
   // viene, se calcula desde la medida. Tambo 2.345 kg/cm y Farval
   // 1.496 kg/cm con 46K (densidad 0.9), escalados por densidad si el
@@ -1605,27 +1707,37 @@ function for021Render(d) {
     return 0.9;
   };
   const modoMedida = String(for021Val(d, ['rd-modo-medida','modo-medida','modo_medida'], '')).toLowerCase();
-  const kgExistencia = (medId, kgIds, tipo, lubIds) => {
+  const kgExistencia = (medId, kgIds, tipo, lubIds, sistema) => {
     const escrito = num(for021Val(d, kgIds, ''));
-    if (escrito !== null) return fmtKg(escrito);
+    if (escrito !== null) return fmtKg(escrito, sistema);
     const med = num(for021Val(d, [medId], ''));
     if (med === null) return '';
     const cm = unidad === 'pulgadas' ? med * 2.54 : med;
     const factor = (tipo === 'farval' ? 1.496 : 2.345) * (densidadDe(lubIds) / 0.9);
     const nivelCm = (tipo === 'farval' && /vac/.test(modoMedida)) ? Math.max(0, 77 - cm) : cm;
-    return fmtKg(nivelCm * factor);
+    return fmtKg(nivelCm * factor, sistema);
   };
-  const consumoCh = for021Val(d, ['reg-consumo-dia','rd-consumo-chumaceras'], c.consumption_day_kg ?? '');
+  const consumoChCampo = for021Val(d, ['reg-consumo-dia','rd-consumo-chumaceras'], '');
+  const consumoCh = consumoChCampo !== '' ? consumoChCampo
+    : (c.consumption_day_kg === null || c.consumption_day_kg === undefined ? ''
+      : Math.round(kgAUnidadVisible(c.consumption_day_kg, lubsF021.chumaceras) * 10) / 10);
   // Coronas: solo su consumo explícito. rd-consumo-calc es el TOTAL
   // calculado (chumaceras + coronas), nunca el consumo de coronas ni
   // la medida en cm; si no hay explícito y el total supera a
   // chumaceras, coronas = total - chumaceras.
   let consumoCor = for021Val(d, ['rd-consumo-coronas','reg-consumo-coronas'], '');
   if (consumoCor === '') {
-    const total = num(for021Val(d, ['rd-consumo-calc'], ''));
-    const ch = num(consumoCh);
-    if (total !== null && ch !== null && total > ch) consumoCor = Math.round((total - ch) * 10) / 10;
+    const presentesF = [lubsF021.chumaceras, lubsF021.coronas, lubsF021.transmisiones].filter(Boolean);
+    const todoBRF = presentesF.length > 0 && presentesF.every((l) => esLubricanteBR(l));
+    const totalVisible = num(for021Val(d, ['rd-consumo-calc'], ''));
+    const totalKg = totalVisible === null ? null
+      : (todoBRF ? unidadVisibleAKg(totalVisible, 'BR25000') : totalVisible);
+    const chKg = unidadVisibleAKg(num(consumoCh), lubsF021.chumaceras);
+    if (totalKg !== null && chKg !== null && totalKg > chKg)
+      consumoCor = Math.round(kgAUnidadVisible(totalKg - chKg, lubsF021.coronas) * 10) / 10;
   }
+  const fmtConsumoF021 = (v, sistema) => v === '' || v === null || v === undefined ? ''
+    : `${v} ${esLubricanteBR(lubsF021[sistema]) ? 'LITROS' : 'KG.'}`;
   const obs1 = for021Val(d, ['reg-notas','observaciones'], d.notas.observaciones || '');
   const obs2 = for021Val(d, ['reg-notas-p2','observaciones-p2','rd-observaciones-p2'], obs1);
   const dato = (v) => `<span class="for021-dato">${esc(v ?? '')}</span>`;
@@ -1669,12 +1781,12 @@ function for021Render(d) {
         <div><strong>INVENTARIO:</strong><br>
           ALMACEN: ${dato(for021Val(d,['rd-inv-46k'],''))} TAMBOS 46K<br>
           ALMACEN: ${dato(for021Val(d,['rd-inv-ntx'],''))} TAMBOS NTX<br>
-          ALMACEN: ${dato(for021Val(d,['rd-inv-25000'],''))} TAMBOS 25000</div>
-        <div>TRASVASE: ${dato(kgExistencia('rd-med-trasvase',['rd-med-trasvase-kg','trasvase-kg'],'tambo',['rd-lubricante-trasvase','rd-lubricante-chumaceras','lubricante']))} ${dato(medida('rd-med-trasvase'))}<br>
-          CORONAS: ${dato(kgExistencia('rd-med-coronas',['rd-med-coronas-kg','coronas-kg'],'tambo',['rd-lubricante-coronas','lubricante-coronas']))} ${dato(medida('rd-med-coronas'))}<br>
-          FARVAL 1: ${dato(kgExistencia('rd-med-farval1',['rd-med-farval1-kg','farval1-kg'],'farval',['rd-lubricante-chumaceras','lubricante']))} ${dato(medida('rd-med-farval1'))}<br>
-          FARVAL 2: ${dato(kgExistencia('rd-med-farval2',['rd-med-farval2-kg','farval2-kg'],'farval',['rd-lubricante-chumaceras','lubricante']))} ${dato(medida('rd-med-farval2'))}</div>
-        <div><strong>CONSUMO DEL DIA:</strong><br>Chumaceras: ${dato(consumoCh)}<br>Coronas: ${dato(consumoCor)}</div>
+          ALMACEN: ${dato(for021Val(d,['rd-inv-25000'],''))} TAMBOS 25000 (200 LITROS C/U)</div>
+        <div>TRASVASE: ${dato(kgExistencia('rd-med-trasvase',['rd-med-trasvase-kg','trasvase-kg'],'tambo',['rd-lubricante-trasvase','rd-lubricante-chumaceras','lubricante'],'chumaceras'))} ${dato(medida('rd-med-trasvase'))}<br>
+          CORONAS: ${dato(kgExistencia('rd-med-coronas',['rd-med-coronas-kg','coronas-kg'],'tambo',['rd-lubricante-coronas','lubricante-coronas'],'coronas'))} ${dato(medida('rd-med-coronas'))}<br>
+          FARVAL 1: ${dato(kgExistencia('rd-med-farval1',['rd-med-farval1-kg','farval1-kg'],'farval',['rd-lubricante-chumaceras','lubricante'],'chumaceras'))} ${dato(medida('rd-med-farval1'))}<br>
+          FARVAL 2: ${dato(kgExistencia('rd-med-farval2',['rd-med-farval2-kg','farval2-kg'],'farval',['rd-lubricante-chumaceras','lubricante'],'chumaceras'))} ${dato(medida('rd-med-farval2'))}</div>
+        <div><strong>CONSUMO DEL DIA:</strong><br>Chumaceras: ${dato(fmtConsumoF021(consumoCh, 'chumaceras'))}<br>Coronas: ${dato(fmtConsumoF021(consumoCor, 'coronas'))}</div>
         <div class="for021-extra">Bomba en servicio: ${dato(bomba)}<br>Presión: ${dato(for021Val(d,['reg-presion'],c.pressure ?? ''))}</div>
       </aside>
     </div>
@@ -2284,14 +2396,14 @@ async function loadTablaStock() {
       const dias = (kgStock !== null && prom && prom.kgDia > 0) ? kgStock / prom.kgDia : null;
       const color = dias === null ? 'gris' : dias < 7 ? 'rojo' : dias <= 14 ? 'amarillo' : 'verde';
       const detalleStock = kgStock === null ? 'stock sin registrar'
-        : `Stock: ${fmt1(kgStock)} kg` +
-          (kgSistemas !== null ? ` · sistemas ${fmt1(kgSistemas)} kg` : '') +
-          (kgAlmacenTotal !== null ? ` · almacén ${tambos} tambo(s) ≈ ${fmt1(kgAlmacenTotal)} kg${compartido ? ' (compartido)' : ''}` : '') +
+        : `Stock: ${fmtKgVisible(kgStock, ap.lubricante)}` +
+          (kgSistemas !== null ? ` · sistemas ${fmtKgVisible(kgSistemas, ap.lubricante)}` : '') +
+          (kgAlmacenTotal !== null ? ` · almacén ${tambos} tambo(s) ≈ ${fmtKgVisible(kgAlmacenTotal, ap.lubricante)}${compartido ? ' (compartido)' : ''}` : '') +
           (fechaStock ? ` · al ${fechaStock}` : '');
       return `<tr>
         <td><strong>${esc(NOMBRE_LUBRICANTE[ap.lubricante] || ap.lubricante)}</strong></td>
         <td>${ap.nombre}<div class="muted small">${esc(detalleStock)}</div></td>
-        <td>${prom ? `<strong>${fmt1(prom.kgDia)} kg/día</strong><div class="muted small">(${prom.dias} día${prom.dias === 1 ? '' : 's'})</div>` : '<span class="muted">sin datos</span>'}</td>
+        <td>${prom ? `<strong>${fmtKgDiaVisible(prom.kgDia, ap.lubricante)}</strong><div class="muted small">(${prom.dias} día${prom.dias === 1 ? '' : 's'})</div>` : '<span class="muted">sin datos</span>'}</td>
         <td>${dias === null ? '—' : `<span class="estado-circulo ${color}"></span> <strong class="dias-cubiertos ${color}">${fmt1(dias)} días</strong>`}</td>
       </tr>`;
     }).join('');
@@ -2307,7 +2419,7 @@ async function loadConsumos() {
     // Local only: tank logs from the outbox.
     const tanks = (await localRows('tank_logs')).map((i) => i.payload).sort((a, b) => String(b.log_date).localeCompare(String(a.log_date))).slice(0, 20);
     $('tk-historial').innerHTML = tanks.length
-      ? tanks.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(ingenioNombrePorId(t.ingenio_id) || 'Ingenio sin identificar')} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${tankKgFromRow(t).toFixed(2)} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
+      ? tanks.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(ingenioNombrePorId(t.ingenio_id) || 'Ingenio sin identificar')} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${fmtKgVisible(tankKgFromRow(t), t.lubricant, 2)} (24 h: ${t.consumption_24h_kg === null || t.consumption_24h_kg === undefined ? '—' : fmtKgVisible(t.consumption_24h_kg, t.lubricant, 2)})</div>`).join('')
       : 'Sin registros de consumo aún.';
     return;
   }
@@ -2315,7 +2427,7 @@ async function loadConsumos() {
     const { data: dataCruda } = await sb.from('tank_logs').select('log_date,circuit,lubricant,consumption_kg,consumption_24h_kg,ingenio_id').order('log_date', { ascending: false }).limit(100);
     const data = filtrarPorIngenio(dataCruda, null, (t) => t.ingenio_id).slice(0, 20);
     $('tk-historial').innerHTML = data && data.length
-      ? data.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(ingenioNombrePorId(t.ingenio_id) || 'Ingenio sin identificar')} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${t.consumption_kg ?? '—'} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
+      ? data.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(ingenioNombrePorId(t.ingenio_id) || 'Ingenio sin identificar')} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${t.consumption_kg === null || t.consumption_kg === undefined ? '—' : fmtKgVisible(t.consumption_kg, t.lubricant, 2)} (24 h: ${t.consumption_24h_kg === null || t.consumption_24h_kg === undefined ? '—' : fmtKgVisible(t.consumption_24h_kg, t.lubricant, 2)})</div>`).join('')
       : 'Sin registros de consumo aún.';
   } catch (e) { $('tk-historial').textContent = 'No se pudo cargar: ' + (e.message || e); }
 }
@@ -2337,8 +2449,8 @@ async function loadReporte() {
       <tr><th>Ingenio</th><td>${esc(ing || 'Todos')}</td></tr>
       <tr><th>Zafra</th><td>${esc(zafra)}</td></tr>
       <tr><th>Registros (capturas)</th><td>${caps.length}</td></tr>
-      <tr><th>Consumo chumaceras (kg)</th><td>${sumTankKg(tanks.filter((t) => t.circuit === 'Chumaceras')).toFixed(2)}</td></tr>
-      <tr><th>Consumo coronas (kg)</th><td>${sumTankKg(tanks.filter((t) => t.circuit === 'Coronas')).toFixed(2)}</td></tr>
+      <tr><th>Consumo chumaceras (${unidadDeLubricante(lubricanteDeAplicacion(ing, 'chumaceras'))})</th><td>${fmtKgVisible(sumTankKg(tanks.filter((t) => t.circuit === 'Chumaceras')), lubricanteDeAplicacion(ing, 'chumaceras'), 2)}</td></tr>
+      <tr><th>Consumo coronas (${unidadDeLubricante(lubricanteDeAplicacion(ing, 'coronas'))})</th><td>${fmtKgVisible(sumTankKg(tanks.filter((t) => t.circuit === 'Coronas')), lubricanteDeAplicacion(ing, 'coronas'), 2)}</td></tr>
       <tr><th>Anomalías abiertas</th><td>${anoms.filter((a) => a.status === 'abierta').length} de ${anoms.length}</td></tr>
     </table><p class="muted small">Modo prueba — reporte generado solo con los datos de este teléfono.</p>`;
     return;
@@ -2362,8 +2474,8 @@ async function loadReporte() {
       <tr><th>Ingenio</th><td>${esc(ing || 'Todos')}</td></tr>
       <tr><th>Zafra</th><td>${esc(zafra)}</td></tr>
       <tr><th>Registros (capturas)</th><td>${caps ? caps.length : 0}</td></tr>
-      <tr><th>Consumo chumaceras (kg)</th><td>${sum((tanks || []).filter((t) => t.circuit === 'Chumaceras'), 'consumption_kg').toFixed(2)}</td></tr>
-      <tr><th>Consumo coronas (kg)</th><td>${sum((tanks || []).filter((t) => t.circuit === 'Coronas'), 'consumption_kg').toFixed(2)}</td></tr>
+      <tr><th>Consumo chumaceras (${unidadDeLubricante(lubricanteDeAplicacion(ing, 'chumaceras'))})</th><td>${fmtKgVisible(sum((tanks || []).filter((t) => t.circuit === 'Chumaceras'), 'consumption_kg'), lubricanteDeAplicacion(ing, 'chumaceras'), 2)}</td></tr>
+      <tr><th>Consumo coronas (${unidadDeLubricante(lubricanteDeAplicacion(ing, 'coronas'))})</th><td>${fmtKgVisible(sum((tanks || []).filter((t) => t.circuit === 'Coronas'), 'consumption_kg'), lubricanteDeAplicacion(ing, 'coronas'), 2)}</td></tr>
       <tr><th>Anomalías abiertas</th><td>${(anoms || []).filter((a) => a.status === 'abierta').length} de ${anoms ? anoms.length : 0}</td></tr>
     </table><p class="muted small">Reporte generado desde Supabase. Para el reporte final por ingenio, filtra por ingenio y usa Imprimir.</p>`;
   } catch (e) { out.textContent = 'No se pudo generar: ' + (e.message || e); }

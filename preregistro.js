@@ -97,6 +97,58 @@ function rdPoner(id, valor, origen) {
   return true;
 }
 
+/* ---------- BR25000 en litros (Kevin 21/12/2026) ----------
+ * El BR25000 siempre se cuenta en litros, no en kilos. Interno/BD
+ * sigue en kg (consumo_dia_kg y medidas_kg de Kara vienen en kg);
+ * los campos de consumo de Registro del día llevan la unidad
+ * visible de su aplicación: litros si es BR25000, kg si no. La
+ * conversión es solo de entrada/salida (helpers de app.js). */
+function rdEsBR(lubricante) {
+  return typeof esLubricanteBR === 'function'
+    ? esLubricanteBR(lubricante) : /25000/.test(String(lubricante || ''));
+}
+function rdLubricanteAplicacion(ingenio, sistema) {
+  if (typeof lubricanteDeAplicacion === 'function') {
+    return lubricanteDeAplicacion(ingenio, sistema) || '46K';
+  }
+  const lubs = typeof lubricantesDeIngenio === 'function' ? lubricantesDeIngenio(ingenio || '') : {};
+  return lubs[sistema] || '46K';
+}
+/* kg interno -> valor del campo (unidad visible, 1 decimal). */
+function rdKgACampo(kg, lubricante) {
+  const n = parseFloat(String(kg).replace(',', '.'));
+  if (kg === null || kg === undefined || kg === '' || isNaN(n)) return kg;
+  const v = typeof kgAUnidadVisible === 'function'
+    ? kgAUnidadVisible(n, lubricante)
+    : (rdEsBR(lubricante) ? n / 0.892 : n);
+  return Math.round(v * 10) / 10;
+}
+/* Total para rd-consumo-calc desde kg interno: en litros solo si
+ * TODAS las aplicaciones del ingenio son BR25000; si mezcla
+ * (ej. Ameca), el total va en kg. */
+function rdTotalVisible(totalKg, ingenio) {
+  const lubs = typeof lubricantesDeIngenio === 'function'
+    ? lubricantesDeIngenio(ingenio || '') : {};
+  const apps = Object.values(lubs).filter(Boolean);
+  const todoBR = apps.length > 0 && apps.every((lub) => rdEsBR(lub));
+  return rdKgACampo(totalKg, todoBR ? 'BR25000' : '46K');
+}
+/* Ingenio al que pertenecen unos datos de Kara/snapshot: el de los
+ * campos, el de la revisión, o el elegido en el formulario. */
+function rdIngenioDeDatos(campos, datos) {
+  let ingenio = (campos && campos['reg-ingenio']) ||
+    (datos && (datos.ingenio || (datos.campos && datos.campos['reg-ingenio']))) || '';
+  const tandem = (campos && campos['reg-tandem']) || (datos && datos.tandem) || null;
+  if (tandem && (!ingenio || String(ingenio).startsWith('Tala'))) {
+    ingenio = `Tala · Tándem ${tandem}`;
+  }
+  if (!ingenio && typeof $ === 'function') {
+    const el = $('reg-ingenio');
+    if (el && el.value) ingenio = el.value;
+  }
+  return ingenio || '';
+}
+
 /* ---------- Coronas: por ciclos o por tiempo ---------- */
 /* Hay sistemas sin válvulas dosificadoras: la bomba trabaja por
  * tiempo y el gasto se regula con válvulas de aguja (Kevin,
@@ -172,11 +224,19 @@ function rdPrepararDatosRegistro(camposOriginal, datos) {
   Object.entries(medKg || {}).forEach(([k,v]) => {
     if (mapaKg[k] && v !== null && v !== undefined && v !== '') campos[mapaKg[k]] = v;
   });
+  /* consumo_dia_kg viene en kg interno; el campo lleva la unidad
+   * visible de su aplicación (litros si BR25000). Los campos que ya
+   * vengan directos en campos (reg-consumo-dia, etc.) ya son unidad
+   * visible y no se convierten aquí. medidas_kg (existencias, campos
+   * ocultos rd-med-*-kg) sigue en kg interno. */
   const consKg = kara.consumo_dia_kg || (datos && datos.consumo_dia_kg) || campos.consumo_dia_kg || {};
+  const ingenioCons = rdIngenioDeDatos(campos, datos);
   if (consKg.chumaceras !== null && consKg.chumaceras !== undefined && consKg.chumaceras !== '')
-    campos['reg-consumo-dia'] = consKg.chumaceras;
+    campos['reg-consumo-dia'] = rdKgACampo(consKg.chumaceras, rdLubricanteAplicacion(ingenioCons, 'chumaceras'));
   if (consKg.coronas !== null && consKg.coronas !== undefined && consKg.coronas !== '')
-    campos['rd-consumo-coronas'] = consKg.coronas;
+    campos['rd-consumo-coronas'] = rdKgACampo(consKg.coronas, rdLubricanteAplicacion(ingenioCons, 'coronas'));
+  if (consKg.transmisiones !== null && consKg.transmisiones !== undefined && consKg.transmisiones !== '')
+    campos['rd-consumo-transmisiones'] = rdKgACampo(consKg.transmisiones, rdLubricanteAplicacion(ingenioCons, 'transmisiones'));
   /* Parámetros de lubricación de la hoja 1 arriba a la derecha
    * (Kevin 20/12/2026): son ciclos y tiempos de trabajo/paro, NO
    * tambos. Kara puede mandarlos como campos rd-parametro-* o en
@@ -478,8 +538,16 @@ function rdPrefillBase() {
         if (r.kgDia !== null && r.kgDia !== undefined) { consumo += Number(r.kgDia) || 0; hayConsumo = true; }
       });
       if (hayConsumo && !$('rd-consumo-calc').value) {
-        rdPoner('rd-consumo-calc', Math.round(consumo * 10) / 10, 'ultima');
-        if (!$('reg-consumo-dia').value) rdPoner('reg-consumo-dia', Math.round(consumo * 10) / 10, 'ultima');
+        /* consumo viene en kg interno (kgDia del historial guiado):
+         * el total va en litros solo si todas las aplicaciones del
+         * ingenio son BR25000 (si mezcla, kg), y reg-consumo-dia en
+         * la unidad visible de chumaceras. */
+        const ingenioRD = $('reg-ingenio').value;
+        rdPoner('rd-consumo-calc', rdTotalVisible(consumo, ingenioRD), 'ultima');
+        if (!$('reg-consumo-dia').value) {
+          rdPoner('reg-consumo-dia',
+            rdKgACampo(consumo, rdLubricanteAplicacion(ingenioRD, 'chumaceras')), 'ultima');
+        }
       }
     }
   } catch (e) { /* sin historial guiado: se llena a mano */ }

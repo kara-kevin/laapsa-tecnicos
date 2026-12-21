@@ -99,6 +99,85 @@ function cgMedidasVisibles() {
   return CG_MEDIDAS.filter((m) => lubs[m.sistema]);
 }
 
+/* ---------- BR25000 en litros (Kevin 21/12/2026) ----------
+ * El BR25000 siempre se cuenta en litros, no en kilos, en toda la
+ * app. Interno/BD/historial/canónico/tank_logs/notes siguen en kg;
+ * la conversión es solo de entrada/salida (helpers de app.js:
+ * mostrar kg ÷ 0.892 = litros, capturar litros × 0.892 = kg). */
+function cgEsBR(lubricante) {
+  return typeof esLubricanteBR === 'function'
+    ? esLubricanteBR(lubricante) : /25000/.test(String(lubricante || ''));
+}
+function cgKgAVisible(kg, lubricante) {
+  if (kg === null || kg === undefined || isNaN(Number(kg))) return null;
+  return typeof kgAUnidadVisible === 'function'
+    ? kgAUnidadVisible(kg, lubricante)
+    : (cgEsBR(lubricante) ? Number(kg) / 0.892 : Number(kg));
+}
+function cgVisibleAKg(valor, lubricante) {
+  if (valor === null || valor === undefined || valor === '' || isNaN(Number(valor))) return null;
+  return typeof unidadVisibleAKg === 'function'
+    ? unidadVisibleAKg(valor, lubricante)
+    : (cgEsBR(lubricante) ? Number(valor) * 0.892 : Number(valor));
+}
+/* Valor para un campo de Registro del día: unidad visible, 1 decimal. */
+function cgVisibleCampo(kg, lubricante) {
+  const v = cgKgAVisible(kg, lubricante);
+  return v === null ? null : Math.round(v * 10) / 10;
+}
+/* Valor leído de un campo visible, de vuelta a kg interno (1 decimal,
+ * misma precisión que el canónico calculado). */
+function cgKgDesdeVisible(valor, lubricante) {
+  const kg = cgVisibleAKg(valor, lubricante);
+  return kg === null ? null : Math.round(kg * 10) / 10;
+}
+function cgFmtKg(kg, lubricante, decimales) {
+  const dec = decimales === undefined ? 1 : decimales;
+  if (typeof fmtKgVisible === 'function') return fmtKgVisible(kg, lubricante, dec);
+  const v = cgKgAVisible(kg, lubricante);
+  return v === null ? '—' : `${v.toFixed(dec)} ${cgEsBR(lubricante) ? 'litros' : 'kg'}`;
+}
+function cgFmtKgDia(kgDia, lubricante, decimales) {
+  const dec = decimales === undefined ? 1 : decimales;
+  if (typeof fmtKgDiaVisible === 'function') return fmtKgDiaVisible(kgDia, lubricante, dec);
+  const v = cgKgAVisible(kgDia, lubricante);
+  return v === null ? '—' : `${v.toFixed(dec)} ${cgEsBR(lubricante) ? 'litros' : 'kg'}/día`;
+}
+/* Lubricante de una aplicación de un ingenio: si es el ingenio elegido
+ * en Consumo del día manda el selector (el técnico pudo cambiarlo);
+ * si no, el mapa fijo de Kevin. */
+function cgLubricantePara(ingenio, sistema) {
+  const cgIng = ($('cg-ingenio') || {}).value || '';
+  if (cgIng && typeof normTexto === 'function' && normTexto(cgIng) === normTexto(ingenio || '')) {
+    return cgLubricanteSistema(sistema);
+  }
+  if (typeof lubricanteDeAplicacion === 'function') {
+    return lubricanteDeAplicacion(ingenio, sistema) || '46K';
+  }
+  const lubs = typeof lubricantesDeIngenio === 'function' ? lubricantesDeIngenio(ingenio || '') : {};
+  return lubs[sistema] || '46K';
+}
+/* Total para rd-consumo-calc: en litros solo si TODAS las aplicaciones
+ * del ingenio son BR25000; si mezcla (ej. Ameca), el total va en kg. */
+function cgTotalVisible(totalKg, ingenio) {
+  const lubs = typeof lubricantesDeIngenio === 'function'
+    ? lubricantesDeIngenio(ingenio || '') : {};
+  const apps = Object.values(lubs).filter(Boolean);
+  const todoBR = apps.length > 0 && apps.every((lub) => cgEsBR(lub));
+  const v = todoBR ? cgKgAVisible(totalKg, 'BR25000') : Number(totalKg);
+  return Math.round(v * 10) / 10;
+}
+/* La nota guardada del historial sigue en kg (es interna y viaja en
+ * tank_logs.notes); al mostrarla en pantalla, una aplicación BR se
+ * lee en litros convirtiendo cada cifra «X kg» / «X kg/día». */
+function cgNotaVisible(nota, lubricante) {
+  if (!nota || !cgEsBR(lubricante)) return nota || '';
+  return String(nota).replace(/(-?\d+(?:\.\d+)?) kg(\/día)?/g, (m, num, dia) => {
+    const v = cgKgAVisible(parseFloat(num), lubricante);
+    return `${v.toFixed(1)} litros${dia || ''}`;
+  });
+}
+
 /* ---------- Preferencias por usuario y por medida ---------- */
 function cgUsuarioKey() {
   if (typeof testMode !== 'undefined' && testMode) return 'prueba';
@@ -428,7 +507,10 @@ function cgEsDiscrepancia(calculado, reporte) {
 /* Consumo escrito del reporte a mano para ingenio/fecha, por sistema.
  * Fuentes, en orden: campos de Registro del día (origen Kara o manual,
  * nunca el calculado), registro ya guardado en el teléfono (captures
- * notes) y revisión de Kara en report_reviews. */
+ * notes) y revisión de Kara en report_reviews. Los campos (Registro
+ * del día y report_reviews) traen la unidad visible —litros si la
+ * aplicación es BR25000— y se convierten a kg; notes/captures es
+ * interno y ya viene en kg, sin convertir. */
 async function cgConsumoReporte(ingenio, fecha) {
   const salida = {};
   const rdIng = ($('reg-ingenio') || {}).value || '';
@@ -437,8 +519,10 @@ async function cgConsumoReporte(ingenio, fecha) {
     Object.entries(CG_CAMPO_RD).forEach(([sistema, id]) => {
       const el = $(id);
       if (!el || (el.dataset && el.dataset.origen === 'calculado')) return;
+      /* El campo trae la unidad visible (litros si la aplicación es
+       * BR25000, kg si no): se convierte a kg interno para cotejar. */
       const v = cgNum(el.value);
-      if (v !== null) salida[sistema] = v;
+      if (v !== null) salida[sistema] = cgKgDesdeVisible(v, cgLubricantePara(ingenio, sistema));
     });
     if (Object.keys(salida).length) return salida;
   }
@@ -471,8 +555,9 @@ async function cgConsumoReporte(ingenio, fecha) {
         const ingRev = campos['reg-ingenio'] || r.ingenio || '';
         if (fechaRev !== fecha || normTexto(ingRev) !== normTexto(ingenio)) continue;
         Object.entries(CG_CAMPO_RD).forEach(([sistema, id]) => {
+          /* campos de la revisión = unidad visible (litros si BR). */
           const v = cgNum(campos[id]);
-          if (v !== null) salida[sistema] = v;
+          if (v !== null) salida[sistema] = cgKgDesdeVisible(v, cgLubricantePara(ingenio, sistema));
         });
         if (Object.keys(salida).length) return salida;
       }
@@ -504,8 +589,10 @@ async function cgCotejarYGuardar(ingenio, fecha, calculados) {
   if (discrepancias.length) {
     const usarCalculado = await cgDialogo({
       titulo: 'Discrepancia de consumo',
-      cuerpo: discrepancias.map((d) =>
-        `<p><strong>Discrepancia en ${esc(CG_SISTEMAS[d.sistema].label.toLowerCase())}:</strong> calculado <strong>${d.calculado} kg</strong>, reporte a mano <strong>${d.reporte} kg</strong>. Revisa las medidas o el reporte.</p>`).join('') +
+      cuerpo: discrepancias.map((d) => {
+        const lub = cgLubricantePara(ingenio, d.sistema);
+        return `<p><strong>Discrepancia en ${esc(CG_SISTEMAS[d.sistema].label.toLowerCase())}:</strong> calculado <strong>${cgFmtKg(d.calculado, lub)}</strong>, reporte a mano <strong>${cgFmtKg(d.reporte, lub)}</strong>. Revisa las medidas o el reporte.</p>`;
+      }).join('') +
         '<p>¿Qué cifra queda guardada en Registro del día y en Consumo del día? Debe ser la misma en las dos pestañas.</p>',
       botones: [
         { texto: 'Usar el calculado', valor: true },
@@ -517,7 +604,8 @@ async function cgCotejarYGuardar(ingenio, fecha, calculados) {
       s.final = usarCalculado ? d.calculado : d.reporte;
       s.fuente = usarCalculado ? 'calculado' : 'reporte';
       s.estado = usarCalculado ? 'discrepancia-calculado' : 'discrepancia-reporte';
-      s.discrepancia = `calculado ${d.calculado} kg vs reporte a mano ${d.reporte} kg; quedó ${s.final} kg (${s.fuente})`;
+      const lubDisc = cgLubricantePara(ingenio, d.sistema);
+      s.discrepancia = `calculado ${cgFmtKg(d.calculado, lubDisc)} vs reporte a mano ${cgFmtKg(d.reporte, lubDisc)}; quedó ${cgFmtKg(s.final, lubDisc)} (${s.fuente})`;
     });
   }
   const estado = discrepancias.length
@@ -536,13 +624,17 @@ function cgAplicarCanonicoRD(registro) {
   Object.entries(registro.sistemas || {}).forEach(([sistema, s]) => {
     const el = $(CG_CAMPO_RD[sistema]);
     if (!el) return;
-    el.value = s.final;
+    /* El canónico final sigue en kg; el campo lleva la unidad visible
+     * de su aplicación (litros si BR25000, kg si no). */
+    el.value = cgVisibleCampo(s.final, cgLubricantePara(registro.ingenio, sistema));
     el.dataset.origen = 'calculado';
     el.classList.remove('de-kara', 'de-ultima');
   });
   const total = Object.values(registro.sistemas || {}).reduce((a, s) => a + (s.final || 0), 0);
   const calc = $('rd-consumo-calc');
-  if (calc) { calc.value = Math.round(total * 10) / 10; calc.dataset.origen = 'calculado'; }
+  /* Total en litros solo si todas las aplicaciones del ingenio son
+   * BR25000; si mezcla, en kg. */
+  if (calc) { calc.value = cgTotalVisible(total, registro.ingenio); calc.dataset.origen = 'calculado'; }
   cgPintarCotejoRD();
   return true;
 }
@@ -554,10 +646,13 @@ function cgPintarCotejoRD() {
   const fecha = ($('reg-fecha') || {}).value || todayMX();
   const reg = ingenio ? cgCanonLeer(ingenio, fecha) : null;
   if (!reg) { el.className = 'notice info hidden'; el.textContent = ''; return; }
-  const detalle = Object.entries(reg.sistemas || {}).map(([sistema, s]) =>
-    `${CG_SISTEMAS[sistema].label}: ${s.final} kg` +
-    (s.reporte !== null && s.reporte !== undefined
-      ? ` (calculado ${s.calculado} kg, reporte a mano ${s.reporte} kg)` : ` (calculado ${s.calculado} kg, sin reporte a mano)`)).join(' · ');
+  const detalle = Object.entries(reg.sistemas || {}).map(([sistema, s]) => {
+    const lub = cgLubricantePara(reg.ingenio || ingenio, sistema);
+    return `${CG_SISTEMAS[sistema].label}: ${cgFmtKg(s.final, lub)}` +
+      (s.reporte !== null && s.reporte !== undefined
+        ? ` (calculado ${cgFmtKg(s.calculado, lub)}, reporte a mano ${cgFmtKg(s.reporte, lub)})`
+        : ` (calculado ${cgFmtKg(s.calculado, lub)}, sin reporte a mano)`);
+  }).join(' · ');
   el.className = 'notice ' + (String(reg.estado).startsWith('discrepancia') ? 'warn' : 'info');
   el.textContent = (reg.estado === 'cotejado' ? 'Consumo cotejado: coincide con el reporte a mano. '
     : reg.estado === 'sin-reporte' ? 'Consumo calculado guardado; aún sin reporte a mano para cotejar. '
@@ -619,8 +714,11 @@ function cgParametroHtml(ingenio, sistemaId, kgDia, semanaNum, esReferencia) {
   const label = CG_SISTEMAS[sistemaId].label + (esReferencia ? ' (extrapolado, solo referencia)' : '');
   const param = typeof compParametroKgDia === 'function'
     ? compParametroKgDia(ingenio, sistemaId, semanaNum) : null;
+  /* Parámetro y consumo vienen en kg/día; si la aplicación es BR25000
+   * se muestran en litros/día (valor, parámetro y diferencia). */
+  const lub = cgLubricantePara(ingenio, sistemaId);
   if (param === null || param === undefined) {
-    return `<div class="cg-parametro sin-parametro">${esc(label)}: ${kgDia.toFixed(1)} kg/día<br>Parámetro: sin parámetro registrado</div>`;
+    return `<div class="cg-parametro sin-parametro">${esc(label)}: ${cgFmtKgDia(kgDia, lub)}<br>Parámetro: sin parámetro registrado</div>`;
   }
   const dif = Math.round((kgDia - param) * 10) / 10;
   /* Muy poco consumo (Kevin 20/12): 25% o más abajo del parámetro
@@ -631,11 +729,11 @@ function cgParametroHtml(ingenio, sistemaId, kgDia, semanaNum, esReferencia) {
   const arriba = dif > 0;
   const clase = arriba ? 'arriba' : (poco ? 'poco' : 'dentro');
   const texto = arriba
-    ? `Por arriba del parámetro (+${dif.toFixed(1)} kg/día)`
+    ? `Por arriba del parámetro (+${cgFmtKgDia(dif, lub)})`
     : (poco
       ? `Muy poco consumo: 25% o más abajo del parámetro. Revisa si se está lubricando / si las medidas están bien.`
-      : (dif === 0 ? 'Dentro del parámetro (igual)' : `Dentro del parámetro (−${Math.abs(dif).toFixed(1)} kg/día)`));
-  return `<div class="cg-parametro ${clase}">${esc(label)}: ${kgDia.toFixed(1)} kg/día<br>Parámetro: ${param.toFixed(2)} kg/día<br>${esc(texto)}</div>`;
+      : (dif === 0 ? 'Dentro del parámetro (igual)' : `Dentro del parámetro (−${cgFmtKgDia(Math.abs(dif), lub)})`));
+  return `<div class="cg-parametro ${clase}">${esc(label)}: ${cgFmtKgDia(kgDia, lub)}<br>Parámetro: ${cgFmtKgDia(param, lub, 2)}<br>${esc(texto)}</div>`;
 }
 
 async function cgCalcularYGuardar() {
@@ -722,10 +820,13 @@ async function cgCalcularYGuardar() {
    * negativo y se resta del trasvase (Kevin 20/12/2026). */
   const porSistema = {};
   detalle.forEach((d) => {
-    const s = porSistema[d.medida.sistema] || (porSistema[d.medida.sistema] = { kg: 0, dias: d.dias, partes: [] });
+    const s = porSistema[d.medida.sistema] || (porSistema[d.medida.sistema] = { kg: 0, dias: d.dias, partes: [], partesKg: [] });
     s.kg += d.kg;
     s.dias = Math.max(s.dias, d.dias);
-    s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha})${d.cambioTambor ? ` · se cambió el tambor${d.restante !== null && d.restante !== undefined ? `, quedaban ${d.restante}` : ', se acabó el anterior'}` : ''}${d.medida.tipo === 'farval' && d.kg < 0 ? ' · se rellenó: ese lubricante de más se resta del trasvase' : ''} = ${d.kg.toFixed(1)} kg`);
+    s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha})${d.cambioTambor ? ` · se cambió el tambor${d.restante !== null && d.restante !== undefined ? `, quedaban ${d.restante}` : ', se acabó el anterior'}` : ''}${d.medida.tipo === 'farval' && d.kg < 0 ? ' · se rellenó: ese lubricante de más se resta del trasvase' : ''} = ${cgFmtKg(d.kg, d.lubricante)}`);
+    /* Misma parte en kg para la nota interna guardada (historial /
+     * tank_logs.notes siguen en kg; en pantalla va la visible). */
+    s.partesKg.push(s.partes[s.partes.length - 1].replace(/ = [^=]+$/, ` = ${d.kg.toFixed(1)} kg`));
     if (!s.fechaAnterior || d.anterior.fecha < s.fechaAnterior) s.fechaAnterior = d.anterior.fecha;
     if (!s.horaAnteriorGuardada && d.anterior.hora) s.horaAnteriorGuardada = d.anterior.hora;
   });
@@ -768,14 +869,17 @@ async function cgCalcularYGuardar() {
   const aceptar = await cgDialogo({
     titulo: 'Consumos calculados',
     cuerpo: `<p><strong>${esc(ingenio)}</strong> · ${esc(hoy)} · ${Object.keys(porSistema).map((k) => `${esc(CG_SISTEMAS[k].label)}: ${esc(cgLubricanteSistema(k) === 'Viscopren' ? 'Viscopren NTX' : cgLubricanteSistema(k))}`).join(' · ')}</p>
-      ${Object.entries(porSistema).map(([sistemaId, s]) => `
-        <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${s.kg.toFixed(1)} kg en total</strong>
+      ${Object.entries(porSistema).map(([sistemaId, s]) => {
+        const lub = cgLubricanteSistema(sistemaId);
+        return `
+        <p><strong>${esc(CG_SISTEMAS[sistemaId].label)}: ${cgFmtKg(s.kg, lub)} en total</strong>
         del ${esc(s.fechaAnterior)} al ${esc(hoy)} (${s.dias} día(s), ${esc(cgTextoPeriodo(s.periodo))})<br>
-        <strong>Promedio por día: ${s.promedioDia.toFixed(1)} kg/día</strong><br>
-        <strong>Queda guardado: ${s.kg.toFixed(1)} kg medidos</strong><br>Extrapolado a 24 h (solo referencia): ${s.kg24.toFixed(1)} kg/día<br>
+        <strong>Promedio por día: ${cgFmtKgDia(s.promedioDia, lub)}</strong><br>
+        <strong>Queda guardado: ${cgFmtKg(s.kg, lub)} medidos</strong><br>Extrapolado a 24 h (solo referencia): ${cgFmtKgDia(s.kg24, lub)}<br>
         <span class="muted small">${s.partes.map(esc).join('<br>')}</span></p>
-        ${cgParametroHtml(ingenio, sistemaId, s.kg24, semanaIngenio, true)}`).join('')}
-      ${negativos.map(([k, s]) => `<p><strong>${esc(CG_SISTEMAS[k].label)}</strong> da <strong>${s.kg.toFixed(1)} kg</strong>: hoy hay más que antes. Pasa si hubo reposición/cambio de tambo o si una medida va al revés (vacío vs nivel).</p>`).join('')}
+        ${cgParametroHtml(ingenio, sistemaId, s.kg24, semanaIngenio, true)}`;
+      }).join('')}
+      ${negativos.map(([k, s]) => `<p><strong>${esc(CG_SISTEMAS[k].label)}</strong> da <strong>${cgFmtKg(s.kg, cgLubricanteSistema(k))}</strong>: hoy hay más que antes. Pasa si hubo reposición/cambio de tambo o si una medida va al revés (vacío vs nivel).</p>`).join('')}
       ${avisos.map((a) => `<p>${esc(a)}</p>`).join('')}
       <p>Si algo salió mal, toca <strong>«Corregir medidas»</strong> y vuelve a calcular.</p>`,
     botones: [
@@ -811,7 +915,9 @@ async function cgCalcularYGuardar() {
       horasEfectivas: s.periodo.horasEfectivas,
       horaAnterior: s.periodo.horaAnterior, horaHoy: s.periodo.horaHoy,
       promedioDia: s.promedioDia, fechaAnterior: s.fechaAnterior,
-      nota: `${s.kg.toFixed(1)} kg en total del ${s.fechaAnterior} al ${hoy} (${s.dias} día(s)); promedio ${s.promedioDia.toFixed(1)} kg/día; ${cgTextoPeriodo(s.periodo)}; extrapolado a 24 h solo referencia: ${s.kg24.toFixed(1)} kg/día · ` + s.partes.join(' · '),
+      /* Nota interna en kg (historial/tank_logs); al mostrarla en el
+       * historial, cgNotaVisible la pasa a litros si es BR25000. */
+      nota: `${s.kg.toFixed(1)} kg en total del ${s.fechaAnterior} al ${hoy} (${s.dias} día(s)); promedio ${s.promedioDia.toFixed(1)} kg/día; ${cgTextoPeriodo(s.periodo)}; extrapolado a 24 h solo referencia: ${s.kg24.toFixed(1)} kg/día · ` + s.partesKg.join(' · '),
       sincronizado: false, createdAt: new Date().toISOString(),
       tecnico: cgNombreTecnico(),
     };
@@ -844,7 +950,10 @@ async function cgCalcularYGuardar() {
   });
 
   $('cg-resultado').innerHTML = `<div class="notice info"><strong>Consumo guardado · ${esc(ingenio)} · ${esc(hoy)}</strong><br>
-    ${filas.map((f) => `${esc(f.sistema.label)}: <strong>${f.s.kg.toFixed(1)} kg en total</strong> del ${esc(f.s.fechaAnterior)} al ${esc(hoy)} (${f.s.dias} día(s)) · <strong>promedio ${f.s.promedioDia.toFixed(1)} kg/día</strong> · <strong>guardado: ${f.s.kg.toFixed(1)} kg</strong> · extrapolado a 24 h (solo referencia): ${f.s.kg24.toFixed(1)} kg/día${cgParametroHtml(ingenio, f.sistemaId, f.s.kg24, semanaIngenio, true)}`).join('')}
+    ${filas.map((f) => {
+      const lub = cgLubricanteSistema(f.sistemaId);
+      return `${esc(f.sistema.label)}: <strong>${cgFmtKg(f.s.kg, lub)} en total</strong> del ${esc(f.s.fechaAnterior)} al ${esc(hoy)} (${f.s.dias} día(s)) · <strong>promedio ${cgFmtKgDia(f.s.promedioDia, lub)}</strong> · <strong>guardado: ${cgFmtKg(f.s.kg, lub)}</strong> · extrapolado a 24 h (solo referencia): ${cgFmtKgDia(f.s.kg24, lub)}${cgParametroHtml(ingenio, f.sistemaId, f.s.kg24, semanaIngenio, true)}`;
+    }).join('')}
     <br><span class="muted small">${canonico.estado === 'cotejado' ? 'Cotejado: coincide con el reporte a mano. '
       : canonico.estado === 'sin-reporte' ? 'Sin reporte a mano todavía para cotejar; al llegar se coteja solo. '
       : 'Discrepancia anotada: quedó la cifra elegida. '}${puestoEnRD
@@ -950,12 +1059,19 @@ function cgPintarHistorial() {
   const hist = (typeof filtrarPorIngenio === 'function'
     ? filtrarPorIngenio(cgHistorial(), (r) => r.ingenio, null)
     : cgHistorial()).slice(0, 20);
-  el.innerHTML = hist.length ? hist.map((r) => `<div class="list-item">
+  el.innerHTML = hist.length ? hist.map((r) => {
+    /* gastoKg/kg24Referencia siguen en kg guardados; en pantalla van
+     * en la unidad de su aplicación (litros si BR25000). */
+    const sistemaHist = CG_SISTEMAS[r.sistema] ? r.sistema
+      : (/coronas/.test(r.sistema || '') ? 'coronas' : 'chumaceras');
+    const lub = r.lubricante || cgLubricantePara(r.ingenio, sistemaHist);
+    return `<div class="list-item">
     <strong>${esc(r.fecha)}</strong> · ${esc(r.ingenio)} · ${esc(r.sistemaLabel)}
     <div class="muted small">${r.gastoKg === null || r.gastoKg === undefined ? 'Primera lectura'
-      : `<strong>${r.gastoKg} kg medidos${r.horasEfectivas ? ` en ${r.horasEfectivas} h efectivas${r.horasParo ? ` (paro ${r.horasParo} h)` : ''}` : ` en ${r.dias} día(s)`} · guardado: ${r.gastoKg} kg${r.kg24Referencia ? ` · extrapolado a 24 h (solo referencia): ${r.kg24Referencia} kg/día` : ''}</strong>`}
+      : `<strong>${cgFmtKg(r.gastoKg, lub)} medidos${r.horasEfectivas ? ` en ${r.horasEfectivas} h efectivas${r.horasParo ? ` (paro ${r.horasParo} h)` : ''}` : ` en ${r.dias} día(s)`} · guardado: ${cgFmtKg(r.gastoKg, lub)}${r.kg24Referencia ? ` · extrapolado a 24 h (solo referencia): ${cgFmtKgDia(r.kg24Referencia, lub)}` : ''}</strong>`}
     ${r.sincronizado ? '· <span class="badge ok">subido</span>' : '· <span class="badge warn">en el teléfono</span>'}</div>
-    ${r.nota ? `<div class="muted small">${esc(r.nota)}</div>` : ''}</div>`).join('')
+    ${r.nota ? `<div class="muted small">${esc(cgNotaVisible(r.nota, lub))}</div>` : ''}</div>`;
+  }).join('')
     : 'Aún no hay lecturas de consumo.';
 }
 

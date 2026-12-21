@@ -38,7 +38,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=71">
+<link rel="stylesheet" href="styles.css?v=72">
 </head>
 <body>
 <header class="topbar">
@@ -82,7 +82,7 @@
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <a id="descargar-apk-btn" class="btn btn-yellow" href="LAAPSA-Tecnico.apk" download style="width:100%;text-decoration:none">Descargar APK (Android)</a>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-21 · v71</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-21 · v72</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -260,7 +260,7 @@
           <div class="grid3">
             <div><label for="rd-inv-46k">Tambos 46K</label><input id="rd-inv-46k" type="number" inputmode="decimal" min="0" step="any" required></div>
             <div><label for="rd-inv-ntx">Tambos NTX</label><input id="rd-inv-ntx" type="number" inputmode="decimal" min="0" step="any" required></div>
-            <div><label for="rd-inv-25000">Tambos 25000</label><input id="rd-inv-25000" type="number" inputmode="decimal" min="0" step="any" required></div>
+            <div><label for="rd-inv-25000">Tambos 25000 (200 litros c/u)</label><input id="rd-inv-25000" type="number" inputmode="decimal" min="0" step="any" required></div>
           </div>
           <p class="muted small">Tambos que entraron al almacén: anótalos solo en el registro del día en que entraron (para el balance de masas del Compendio). Si ya los anotaste en un registro anterior, deja 0 para no contarlos dos veces.</p>
           <div class="grid3">
@@ -294,7 +294,7 @@
           <input id="rd-consumo-transmisiones" type="number" inputmode="decimal" step="any" min="0" placeholder="Solo si el reporte trae transmisión (ej. Ameca); vacío no bloquea">
           <label for="rd-consumo-calc">Consumo calculado total (kg/día, de Consumo del día)</label>
           <input id="rd-consumo-calc" type="number" inputmode="decimal" step="any" min="0" required placeholder="Se calcula con tus lecturas guiadas; verifícalo">
-          <p class="muted small">Si aún no mediste en Consumo del día, escribe el consumo del día en kg. Sin este dato no se puede guardar.</p>
+          <p id="rd-consumo-nota" class="muted small">Si aún no mediste en Consumo del día, escribe el consumo del día en kg. Sin este dato no se puede guardar.</p>
           <div id="rd-cotejo-consumo" class="notice info hidden" style="margin-top:10px"></div>
 
           <h3 id="rd-sec-checklist">Checklist página 2 — SI/NO por molino y posición</h3>
@@ -382,7 +382,7 @@
           <h2>Consumo del día</h2>
           <button id="cg-cambiar-forma" class="btn btn-yellow" type="button">Cambiar forma de medir</button>
         </div>
-        <p class="muted">Escribe las medidas tal como las ves, sin hacer cuentas. La app saca el consumo en kg.</p>
+        <p class="muted">Escribe las medidas tal como las ves, sin hacer cuentas. La app saca el consumo en kg (el BR25000, en litros).</p>
         <label for="cg-ingenio">Ingenio</label><select id="cg-ingenio" required></select>
         <div class="grid2">
           <div id="cg-lub-chumaceras-wrap"><label for="cg-lub-chumaceras">Lubricante chumaceras</label>
@@ -589,15 +589,15 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=71"></script>
-<script src="app.js?v=71"></script>
-<script src="usuarios.js?v=71"></script>
-<script src="permisos.js?v=71"></script>
-<script src="modulos.js?v=71"></script>
-<script src="preregistro.js?v=71"></script>
-<script src="zafra-anterior.js?v=71"></script>
-<script src="reportes.js?v=71"></script>
-<script src="compendio.js?v=71"></script>
+<script src="config.js?v=72"></script>
+<script src="app.js?v=72"></script>
+<script src="usuarios.js?v=72"></script>
+<script src="permisos.js?v=72"></script>
+<script src="modulos.js?v=72"></script>
+<script src="preregistro.js?v=72"></script>
+<script src="zafra-anterior.js?v=72"></script>
+<script src="reportes.js?v=72"></script>
+<script src="compendio.js?v=72"></script>
 <script>
   /* Auto-actualización (Kevin 20/12: se quedó en v48): al abrir y al
    * volver de segundo plano se revisa, sin caché, si el index.html

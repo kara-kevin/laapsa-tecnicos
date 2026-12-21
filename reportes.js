@@ -36,6 +36,102 @@
  * a la derecha) y se toma del último Registro del día del
  * ingenio. Sin captura: «sin parámetro registrado». */
 const REP_KG_TAMBO = { '46K': 180, Viscopren: 190, BR25000: 178.4 };
+
+/* BR25000 siempre en litros, no en kilos (Kevin, 21/12/2026, en
+ * toda la app y reportes): interno/BD sigue en kg y la conversión
+ * es solo al generar/mostrar (litros = kg ÷ 0.892; tambo BR =
+ * 200 litros = 178.4 kg). Se usan los helpers globales de app.js
+ * (carga antes que este archivo) con guard typeof; el fallback
+ * local equivalente es para probar reportes.js suelto en node. */
+const REP_DENSIDAD_BR = 0.892;
+const REP_LITROS_TAMBO_BR = 200;
+const REP_LUBRICANTE_POR_INGENIO = {
+  'ameca': { chumaceras: '46K', coronas: 'BR25000', transmisiones: '46K' },
+  'santa rosalia la chontalpa': { chumaceras: 'BR25000', coronas: 'BR25000' },
+  'santa rosalia': { chumaceras: 'BR25000', coronas: 'BR25000' },
+  'el naranjo': { chumaceras: null, coronas: 'BR25000' },
+  'san nicolas': { chumaceras: 'BR25000', coronas: null },
+  'pedernales': { chumaceras: 'BR25000', coronas: 'BR25000' },
+};
+function repNorm(nombre) {
+  return typeof normTexto === 'function'
+    ? normTexto(nombre)
+    : String(nombre ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function repEsBR(lub) {
+  return typeof esLubricanteBR === 'function'
+    ? esLubricanteBR(lub)
+    : /25000/.test(String(lub || ''));
+}
+function repUnidad(lub) {
+  return typeof unidadDeLubricante === 'function'
+    ? unidadDeLubricante(lub)
+    : (repEsBR(lub) ? 'litros' : 'kg');
+}
+/* kg internos -> valor visible (litros si BR, kg si no); null si no hay dato. */
+function repKgAVisible(kg, lub) {
+  if (kg === null || kg === undefined || isNaN(Number(kg))) return null;
+  return typeof kgAUnidadVisible === 'function'
+    ? kgAUnidadVisible(kg, lub)
+    : (repEsBR(lub) ? Number(kg) / REP_DENSIDAD_BR : Number(kg));
+}
+function repVisibleRedondeado(kg, lub, decimales = 1) {
+  const v = repKgAVisible(kg, lub);
+  if (v === null) return null;
+  const f = 10 ** decimales;
+  return Math.round(v * f) / f;
+}
+/* «10.1 litros» / «9.0 kg» y «10.1 litros/día» / «9.0 kg/día». */
+function repFmtVisible(kg, lub, decimales = 1) {
+  if (typeof fmtKgVisible === 'function') return fmtKgVisible(kg, lub, decimales);
+  const v = repKgAVisible(kg, lub);
+  return v === null ? '—' : `${v.toFixed(decimales)} ${repUnidad(lub)}`;
+}
+function repFmtDiaVisible(kgDia, lub, decimales = 1) {
+  if (typeof fmtKgDiaVisible === 'function') return fmtKgDiaVisible(kgDia, lub, decimales);
+  const v = repKgAVisible(kgDia, lub);
+  return v === null ? '—' : `${v.toFixed(decimales)} ${repUnidad(lub)}/día`;
+}
+/* Lubricante por aplicación: el que trae datos (repDatosIngenio);
+ * si falta, el helper de app.js; si no, el mapa local de arriba. */
+function repLubricantes(datos) {
+  if (datos && datos.lubricantes) return datos.lubricantes;
+  const nombre = (datos && (datos.ingenioNorm || datos.ingenio)) || '';
+  if (typeof lubricanteDeAplicacion === 'function' && nombre) {
+    return { chumaceras: lubricanteDeAplicacion(nombre, 'chumaceras'),
+      coronas: lubricanteDeAplicacion(nombre, 'coronas') };
+  }
+  if (typeof lubricantesDeIngenio === 'function' && nombre) {
+    return lubricantesDeIngenio(nombre);
+  }
+  const base = repNorm(nombre).replace(/\s+(?:tandem\s+)?[ab]$/, '');
+  return REP_LUBRICANTE_POR_INGENIO[base] || { chumaceras: '46K', coronas: '46K' };
+}
+function repNombreLub(lub) {
+  return ({ '46K': '46K CS COMPOUND', Viscopren: 'VISCOPREN NTX',
+    BR25000: 'BR 25000' }[lub] || lub || '');
+}
+/* Texto copiado (observaciones/hallazgos): el consumo escrito de
+ * una aplicación BR («coronas 9 kg») sale en litros; si ambas
+ * aplicaciones son BR, cualquier «N kg» del texto es BR y también
+ * se convierte. El resto del texto del técnico no se toca. */
+function repTextoUnidadVisible(texto, lubricantes) {
+  let salida = String(texto ?? '');
+  if (!salida) return salida;
+  const lubs = lubricantes || {};
+  ['chumaceras', 'coronas'].forEach((sistema) => {
+    if (!repEsBR(lubs[sistema])) return;
+    salida = salida.replace(
+      new RegExp(`\\b(${sistema}\\s*)([\\d]+(?:[.,]\\d+)?)\\s*kg\\b`, 'gi'),
+      (todo, antes, num) => `${antes}${repFmtVisible(repNum(num), lubs[sistema])}`);
+  });
+  if (repEsBR(lubs.chumaceras) && repEsBR(lubs.coronas)) {
+    salida = salida.replace(/([\d]+(?:[.,]\d+)?)\s*kg\b/gi,
+      (todo, num) => repFmtVisible(repNum(num), 'BR25000'));
+  }
+  return salida;
+}
 /* Grupo por ingenio para el campo GRUPO del reporte semanal,
  * confirmado por Kevin el 20/12/2026. La plantilla FOR-025 es de
  * Tres Valles y trae «GRUPO: Piasa»: sin este mapa, todos los
@@ -333,14 +429,21 @@ function repConsumoDeNota(notas, sistema) {
    * («bomba de lubricación de coronas...») y devolvía null, así
    * que Ameca 17/12 perdía sus 9 kg de coronas en el FOR-023. */
   const texto = notas || '';
+  /* La nota puede traer el consumo ya en litros (aplicación BR,
+   * Kevin 21/12/2026) o en kg (registros anteriores y demás
+   * lubricantes): se devuelve siempre kg internos. */
+  const unidad = '(kg|litros?|l)\\b';
   const patrones = [
-    new RegExp(`consumo escrito[^.;]*?\\b${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*kg`, 'i'),
-    new RegExp(`consumo\\s+${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*kg`, 'i'),
-    new RegExp(`\\b${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*kg`, 'i'),
+    new RegExp(`consumo escrito[^.;]*?\\b${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*${unidad}`, 'i'),
+    new RegExp(`consumo\\s+${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*${unidad}`, 'i'),
+    new RegExp(`\\b${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*${unidad}`, 'i'),
   ];
   for (const re of patrones) {
     const m = re.exec(texto);
-    if (m) return repNum(m[1]);
+    if (m) {
+      const v = repNum(m[1]);
+      return /^l/i.test(m[2]) ? v * REP_DENSIDAD_BR : v;
+    }
   }
   return null;
 }
@@ -484,12 +587,28 @@ async function repGenerar023(plantilla, datos) {
     if (!valores.has(r)) valores.set(r, new Map());
     valores.get(r).set(col, v);
   };
-  // Encabezado fila 1: se conserva tal cual (texto de la plantilla).
+  const lubs023 = repLubricantes(datos);
+  // Encabezado fila 1: se conserva tal cual (texto de la plantilla),
+  // salvo la unidad de consumo de la aplicación BR: R/S no traen
+  // unidad y V/W/Y/Z dicen «(kg)»; si esa aplicación es BR25000
+  // el encabezado dice litros (Kevin, 21/12/2026). La otra
+  // aplicación queda en kg, como la plantilla.
+  const colSistema023 = { R: 'chumaceras', V: 'chumaceras', W: 'chumaceras',
+    S: 'coronas', Y: 'coronas', Z: 'coronas' };
   const fila1 = filas.get(1);
   if (fila1) fila1.celdas.forEach((celda, col) => {
     if (celda.t === 's') {
       const idx = Number((/<v>(\d+)<\/v>/.exec(celda.inner) || [])[1]);
-      if (ss[idx] !== undefined) poner(1, col, ss[idx]);
+      if (ss[idx] !== undefined) {
+        let texto = ss[idx];
+        const sistema = colSistema023[col];
+        if (sistema && repEsBR(lubs023[sistema])) {
+          texto = /\(kg\)/i.test(texto)
+            ? texto.replace(/\(kg\)/i, '(litros)')
+            : `${texto} (litros)`;
+        }
+        poner(1, col, texto);
+      }
     }
   });
   /* Acumulativo de zafra: un bloque por día desde el primer dato
@@ -533,14 +652,22 @@ async function repGenerar023(plantilla, datos) {
       const notas = cap.notes || '';
       const ch = repNum(cap.consumption_day_kg) ?? repConsumoDeNota(notas, 'chumaceras');
       const co = repConsumoDeNota(notas, 'coronas');
-      if (ch !== null) { poner(base, 'R', ch); poner(base, 'V', ch); }
-      if (co !== null) { poner(base, 'S', co); poner(base, 'Y', co); }
+      /* Interno en kg; en la hoja la aplicación BR va en litros
+       * (9 kg -> 10.1 litros), la demás en kg como siempre. */
+      if (ch !== null) {
+        const v = repVisibleRedondeado(ch, lubs023.chumaceras);
+        poner(base, 'R', v); poner(base, 'V', v);
+      }
+      if (co !== null) {
+        const v = repVisibleRedondeado(co, lubs023.coronas);
+        poner(base, 'S', v); poner(base, 'Y', v);
+      }
       const bomba = [cap.farval_pump, cap.work_cycles ? `${cap.work_cycles} ciclo(s)` : '',
         cap.rest_minutes != null ? `${cap.rest_minutes} min de reposo` : '']
         .filter(Boolean).join(', ');
       if (bomba) poner(base, 'U', bomba);
       const obs = repObservacionDeNota(notas);
-      if (obs) poner(base, 'AA', obs);
+      if (obs) poner(base, 'AA', repTextoUnidadVisible(obs, lubs023));
     }
     for (let molino = 1; molino <= 7; molino++) {
       const r = base + molino - 1;
@@ -582,20 +709,82 @@ async function repGenerar023(plantilla, datos) {
       }
     });
   });
-  const lub = datos.lubricantes;
+  const lub = lubs023;
   const inv = datos.inventario;
   const totCh = datos.totales.chumaceras; const totCo = datos.totales.coronas;
   const diasConReporte = dias.filter((d) => porDia.has(d)).length || 7;
+  /* Encabezados de la hoja 2: la plantilla trae «SUGARPRESS 46k»
+   * fijo en B2/H2 y sin unidad en Q/R/S/T, «Gr/ton» en U/V. Se
+   * pone el lubricante real de cada aplicación con su unidad:
+   * BR en litros (promedio litros/día, rendimiento litros/ton),
+   * el demás en kg (promedio kg/día, rendimiento Gr/ton). La
+   * existencia E/K sigue en tambos, anotado el tambo BR de
+   * 200 litros. */
+  const nombreHoja2 = (l) => ({ '46K': 'SUGARPRESS 46K', Viscopren: 'VISCOPREN NTX',
+    BR25000: 'BR 25000' }[l] || l || '');
+  const tituloAp = (sistema) => (lub[sistema]
+    ? `${nombreHoja2(lub[sistema])} ${sistema.toUpperCase()} (${repUnidad(lub[sistema])})`
+    : `${sistema.toUpperCase()} (sin lubricante LAAPSA)`);
+  poner2(2, 'B', tituloAp('chumaceras'));
+  poner2(2, 'H', tituloAp('coronas'));
+  const texto3 = (col) => (valores2.get(3) && valores2.get(3).get(col)) || '';
+  const enc2 = (col, texto) => { if (texto3(col) && texto) poner2(3, col, texto); };
+  enc2('E', repEsBR(lub.chumaceras)
+    ? `${texto3('E')} (tambos de ${REP_LITROS_TAMBO_BR} litros)` : `${texto3('E')} (tambos)`);
+  enc2('K', repEsBR(lub.coronas)
+    ? `${texto3('K')} (tambos de ${REP_LITROS_TAMBO_BR} litros)` : `${texto3('K')} (tambos)`);
+  enc2('Q', `${texto3('Q')} (${repUnidad(lub.chumaceras)}/día)`);
+  enc2('R', `${texto3('R')} (${repUnidad(lub.coronas)}/día)`);
+  enc2('S', `${texto3('S')} (${repUnidad(lub.chumaceras)})`);
+  enc2('T', `${texto3('T')} (${repUnidad(lub.coronas)})`);
+  if (repEsBR(lub.chumaceras)) enc2('U', 'Rendimiento litros/ton chumaceras');
+  if (repEsBR(lub.coronas)) enc2('V', 'Rendimiento litros/ton coronas');
   poner2(4, 'B', repFechaSerial(datos.semana.sabado));
   if (inv && lub.chumaceras && inv[lub.chumaceras] != null) poner2(4, 'E', inv[lub.chumaceras]);
   poner2(4, 'H', repFechaSerial(datos.semana.sabado));
   if (inv && lub.coronas && inv[lub.coronas] != null) poner2(4, 'K', inv[lub.coronas]);
   poner2(4, 'N', datos.numeroSemana || 1);
   poner2(4, 'O', diasConReporte);
-  if (totCh !== null) { poner2(4, 'S', Math.round(totCh * 10) / 10); poner2(4, 'Q', { formula: 'S4/O4' }); }
-  if (totCo !== null) { poner2(4, 'T', Math.round(totCo * 10) / 10); poner2(4, 'R', { formula: 'T4/O4' }); }
+  /* Totales de la semana en la unidad visible; el promedio Q/R
+   * sale por fórmula del total, así que hereda la unidad. El
+   * rendimiento U/V solo calcula si hay caña molida en P (la app
+   * no la captura): BR litros/ton = total/P, demás Gr/ton =
+   * total/P×1000, como la fórmula original de la plantilla. */
+  if (totCh !== null) {
+    poner2(4, 'S', repVisibleRedondeado(totCh, lub.chumaceras));
+    poner2(4, 'Q', { formula: 'S4/O4' });
+    poner2(4, 'U', { formula: repEsBR(lub.chumaceras)
+      ? 'IF(P4="","",S4/P4)' : 'IF(P4="","",(S4/P4)*1000)' });
+  }
+  if (totCo !== null) {
+    poner2(4, 'T', repVisibleRedondeado(totCo, lub.coronas));
+    poner2(4, 'R', { formula: 'T4/O4' });
+    poner2(4, 'V', { formula: repEsBR(lub.coronas)
+      ? 'IF(P4="","",T4/P4)' : 'IF(P4="","",(T4/P4)*1000)' });
+  }
   archivos.set('xl/worksheets/sheet2.xml',
     enc.encode(repRecortarMergesYCF(repReconstruirHoja(xml2, filas2, valores2, 17), 17)));
+  /* Hoja «Apertura valvulas» (calculadora de medición de la
+   * plantilla): G11 dice «Consumo en kg de medicion» y las
+   * fórmulas G12/G14 (chumaceras) y G16 (coronas) multiplican
+   * por densidad 0.9. Para la aplicación BR la fórmula va sin
+   * densidad (volumen = litros) y el encabezado lo anota. */
+  if ((repEsBR(lub.chumaceras) || repEsBR(lub.coronas)) &&
+      archivos.has('xl/worksheets/sheet3.xml')) {
+    let xml3 = dec.decode(archivos.get('xl/worksheets/sheet3.xml'));
+    const unidadAp = (sistema) => `${sistema} ${repUnidad(lub[sistema])}`;
+    const encG11 = (repEsBR(lub.chumaceras) && repEsBR(lub.coronas))
+      ? 'Consumo en litros de medicion'
+      : `Consumo de medicion (${unidadAp('chumaceras')} / ${unidadAp('coronas')})`;
+    xml3 = xml3.replace(/<c r="G11"([^>]*?) t="s"><v>\d+<\/v><\/c>/,
+      (todo, attrs) => `<c r="G11"${attrs} t="inlineStr"><is><t xml:space="preserve">${repEscXml(encG11)}</t></is></c>`);
+    const sinDensidad = (xml, celdas) => celdas.reduce((salida, ref) =>
+      salida.replace(new RegExp(`(<c r="${ref}"[^>]*><f>[^<]*?)\\*0\\.9`),
+        '$1'), xml);
+    if (repEsBR(lub.chumaceras)) xml3 = sinDensidad(xml3, ['G12', 'G14']);
+    if (repEsBR(lub.coronas)) xml3 = sinDensidad(xml3, ['G16']);
+    archivos.set('xl/worksheets/sheet3.xml', enc.encode(xml3));
+  }
   repQuitarCalcChain(archivos);
   return repZipEscribir(archivos);
 }
@@ -670,15 +859,20 @@ async function repGenerar024(plantilla, datos) {
       });
     }
   }
+  /* El FOR-024 no trae consumos generados; si el texto de un
+   * hallazgo menciona el consumo de una aplicación BR en kg,
+   * sale en litros (Kevin, 21/12/2026). */
+  const lubs024 = repLubricantes(datos);
   hallazgos.forEach((a, i) => {
     const base = 2 + i * 3;
     poner(base, 'A', i + 1);
     if (a.anomaly_date) poner(base, 'B', repFechaSerial(String(a.anomaly_date).slice(0, 10)));
-    poner(base, 'C', [a.title, a.description].filter(Boolean).join('. '));
+    poner(base, 'C', repTextoUnidadVisible(
+      [a.title, a.description].filter(Boolean).join('. '), lubs024));
     if (a.responsible) poner(base, 'E', a.responsible);
     if (a.status === 'cerrada' && a.closure_date) {
       poner(base, 'G', repFechaSerial(String(a.closure_date).slice(0, 10)));
-      if (a.closure_notes) poner(base, 'H', a.closure_notes);
+      if (a.closure_notes) poner(base, 'H', repTextoUnidadVisible(a.closure_notes, lubs024));
     }
     /* Columnas D/F/H de evidencia fotográfica: las fotos viven en
      * Supabase (bucket privado) y no se incrustan; quedan vacías. */
@@ -720,19 +914,23 @@ async function repGenerar024(plantilla, datos) {
 }
 
 /* ---------- gráfica FOR-025 por ingenio ---------- */
-/* Series de la gráfica en tambos, 27 puntos (Pruebas + Sem 1..26),
- * null = en blanco (sin dato), como la tabla de la captura:
+/* Series de la gráfica, 27 puntos (Pruebas + Sem 1..26), null =
+ * en blanco (sin dato), como la tabla de la captura. En tambos,
+ * salvo la aplicación BR25000, que va en litros/semana (Kevin,
+ * 21/12/2026: el BR siempre en litros; tambo BR = 200 litros):
  * - Zafra actual: tambosPorSemana del ingenio (captures/tank_logs
  *   fusionados en repDatosIngenio); semanas sin dato o futuras
- *   quedan en blanco y la línea se detiene.
+ *   quedan en blanco y la línea se detiene. BR: tambos × 200.
  * - Parámetro: programa del Compendio (incremento semanal kg de
  *   PROGRAMA_SEMANAL ÷ kg/tambo del lubricante), con el
- *   asentamiento de las primeras semanas. Pruebas no trae
- *   programa en el Compendio: en blanco. Sin programa (Santa
- *   Rosalía, San Nicolás, Pedernales, aplicación no lubricada):
- *   todo en blanco, no se inventa.
+ *   asentamiento de las primeras semanas. BR: kg/semana ÷ 0.892
+ *   = litros/semana. Pruebas no trae programa en el Compendio:
+ *   en blanco. Sin programa (Santa Rosalía, San Nicolás,
+ *   Pedernales, aplicación no lubricada): todo en blanco, no se
+ *   inventa.
  * - Zafra anterior 25-26: reportes finales de Drive
- *   (zafra-anterior.js); sin reporte final semanal, en blanco. */
+ *   (zafra-anterior.js); sin reporte final semanal, en blanco.
+ *   BR: tambos × 200 (hoy ningún ingenio BR trae serie anterior). */
 function repProgramaCompendio(ingenioNorm, sistema) {
   if (typeof PROGRAMA_SEMANAL === 'undefined' ||
       typeof compProgramaSemana !== 'function') return null;
@@ -741,25 +939,30 @@ function repProgramaCompendio(ingenioNorm, sistema) {
   return prog && prog[sistema] ? prog : null;
 }
 function repSeriesGrafica(datos, sistema) {
-  const lub = datos.lubricantes ? datos.lubricantes[sistema] : null;
+  const lub = repLubricantes(datos)[sistema] || null;
+  const esBR = repEsBR(lub);
   const kgTambo = REP_KG_TAMBO[lub] || 180;
+  /* Tambos internos -> litros/semana si BR; tambos si no. */
+  const deTambos = (v) => (v === null || v === undefined ? null
+    : (esBR ? Math.round(v * REP_LITROS_TAMBO_BR * 10) / 10 : v));
   const actualCruda = (datos.tambosPorSemana && datos.tambosPorSemana[sistema]) || [];
-  const actual = Array.from({ length: 27 }, (_, i) =>
-    (actualCruda[i] === null || actualCruda[i] === undefined ? null : actualCruda[i]));
+  const actual = Array.from({ length: 27 }, (_, i) => deTambos(actualCruda[i]));
   const prog = lub ? repProgramaCompendio(datos.ingenioNorm, sistema) : null;
   const parametro = Array.from({ length: 27 }, (_, i) => {
     if (!prog || i === 0) return null; // Pruebas: sin programa
     const kg = compProgramaSemana(prog, sistema, i);
-    return kg === null ? null : Math.round((kg / kgTambo) * 100) / 100;
+    if (kg === null) return null;
+    return esBR
+      ? Math.round(repKgAVisible(kg, lub) * 10) / 10 // litros/semana
+      : Math.round((kg / kgTambo) * 100) / 100; // tambos/semana
   });
   const baseAnterior = String(datos.ingenioNorm || '')
     .replace(/\s+(?:tandem\s+)?[ab]$/, '');
   const datosAnterior = typeof ZAFRA_ANTERIOR_25_26 !== 'undefined'
     ? ZAFRA_ANTERIOR_25_26[baseAnterior] : null;
   const anteriorCruda = (datosAnterior && datosAnterior[sistema]) || [];
-  const anterior = Array.from({ length: 27 }, (_, i) =>
-    (anteriorCruda[i] === undefined ? null : anteriorCruda[i]));
-  return { sistema, lub, kgTambo, actual, parametro, anterior,
+  const anterior = Array.from({ length: 27 }, (_, i) => deTambos(anteriorCruda[i]));
+  return { sistema, lub, esBR, kgTambo, actual, parametro, anterior,
     sinPrograma: !prog };
 }
 function repFmtTambos(v) {
@@ -773,20 +976,28 @@ function repFmtTambos(v) {
  * categorías Pruebas + Sem 1..26 y tabla de datos integrada. */
 function repGraficaSvg(datos, serie) {
   const W = 2667, H = 805;
-  const titulo = serie.sistema === 'chumaceras' ? 'Chumaceras' : 'Coronas';
+  /* Aplicación BR: la gráfica va en litros/semana y el título lo
+   * dice; la demás en tambos, como la captura original. */
+  const titulo = (serie.sistema === 'chumaceras' ? 'Chumaceras' : 'Coronas') +
+    (serie.esBR ? ' (litros/semana)' : '');
   const nombreNota = { '46K': '46-k CS', Viscopren: 'Viscopren NTX',
     BR25000: 'BR 25000' }[serie.lub] || serie.lub || '';
-  const nota = serie.lub
-    ? ['El consumo esta', 'representado en',
-       `tambores de ${serie.kgTambo} kg`, `de ${nombreNota}.`]
-    : ['LAAPSA no lubrica', 'esta aplicación', 'en este ingenio.'];
+  const nota = !serie.lub
+    ? ['LAAPSA no lubrica', 'esta aplicación', 'en este ingenio.']
+    : serie.esBR
+      ? ['El consumo esta', 'representado en', 'litros de', `${nombreNota}.`]
+      : ['El consumo esta', 'representado en',
+         `tambores de ${serie.kgTambo} kg`, `de ${nombreNota}.`];
+  const fmtValor = serie.esBR
+    ? (v) => (v === null || v === undefined ? '' : v.toFixed(1))
+    : repFmtTambos;
   const colX0 = 470, colW = (W - colX0) / 27;
   const x = (i) => colX0 + colW * (i + 0.5);
   const plotTop = 105, plotBottom = 425;
   const valores = [...serie.actual, ...serie.parametro, ...serie.anterior]
     .filter((v) => v !== null && v !== undefined);
   const maxVal = valores.length ? Math.max(...valores) : 1;
-  const pasos = [0.5, 1, 2, 2.5, 5, 10, 20, 50];
+  const pasos = [0.5, 1, 2, 2.5, 5, 10, 20, 50, 100, 200, 250, 500, 1000];
   const paso = pasos.find((p) => Math.ceil(maxVal / p) <= 9) || 50;
   let yMax = Math.ceil(maxVal / paso) * paso;
   if (yMax <= maxVal) yMax += paso;
@@ -836,7 +1047,7 @@ function repGraficaSvg(datos, serie) {
       tabla += `<line x1="${cx.toFixed(1)}" y1="${tablaTop}" x2="${cx.toFixed(1)}" y2="${H - 4}" stroke="#7a7a7a" stroke-width="1.5"/>`;
       const v = fila.vals[i];
       if (v !== null && v !== undefined) {
-        tabla += `<text x="${x(i).toFixed(1)}" y="${yMid + 12}" text-anchor="middle" font-size="34" fill="#f2f2f2">${repFmtTambos(v)}</text>`;
+        tabla += `<text x="${x(i).toFixed(1)}" y="${yMid + 12}" text-anchor="middle" font-size="34" fill="#f2f2f2">${fmtValor(v)}</text>`;
       }
     }
   });
@@ -932,12 +1143,59 @@ async function repGenerar025(plantilla, datos) {
   let doc = dec.decode(archivos.get('word/document.xml'));
   const [y, m, d] = datos.semana.sabado.split('-').map(Number);
   const fechaTxt = `${d} de ${REP_MESES[m - 1]} de ${y}`;
-  const lub = datos.lubricantes;
-  const nombreLub = (l) => ({ '46K': '46K CS COMPOUND', Viscopren: 'VISCOPREN NTX', BR25000: 'BR 25000' }[l] || l || '');
+  const lub = repLubricantes(datos);
+  const nombreLub = repNombreLub;
   const totCh = datos.totales.chumaceras; const totCo = datos.totales.coronas;
   const diasConReporte = datos.diasConReporte || 0;
-  const prom = (t) => (t === null || !diasConReporte ? '—'
-    : `${Math.round((t / diasConReporte) * 10) / 10} kg/día`);
+  /* Totales/promedios internos en kg; la aplicación BR se escribe
+   * en litros y litros/día, la demás en kg y kg/día. */
+  const prom = (t, sistema) => (t === null || !diasConReporte ? '—'
+    : repFmtDiaVisible(t / diasConReporte, lub[sistema]));
+  const totalTxt = (t, sistema) => (t === null ? 'sin datos'
+    : `${repFmtVisible(t, lub[sistema])}, ${prom(t, sistema)}`);
+  /* Parámetro de consumo del programa (Compendio) de la
+   * aplicación BR, en litros/día. Sin programa registrado
+   * (Santa Rosalía, San Nicolás, Pedernales) no se inventa. */
+  const paramBR = ['chumaceras', 'coronas']
+    .filter((sistema) => repEsBR(lub[sistema]) &&
+      typeof compParametroKgDia === 'function')
+    .map((sistema) => {
+      const kgDia = compParametroKgDia(
+        datos.ingenioNorm || datos.ingenio, sistema, datos.numeroSemana);
+      return kgDia === null || kgDia === undefined ? null
+        : `parámetro de programa ${sistema} ${repFmtDiaVisible(kgDia, lub[sistema])}`;
+    }).filter(Boolean);
+  const textoParamBR = paramBR.length ? ` (${paramBR.join('; ')})` : '';
+  /* Existencia en sistemas (kg internos) del último Registro del
+   * día de la semana, si compendio.js trae el parser; se escribe
+   * en la unidad de cada aplicación. Sin dato: se dice así, no
+   * quedan las líneas «46k: ... -- kg» de la plantilla. */
+  let existSistemas = datos.existenciasSistemasKg || null;
+  if (!existSistemas && typeof compSistemasKgPorAplicacion === 'function' &&
+      datos.captures && datos.captures.length) {
+    const ultima = [...datos.captures].sort((a, b) =>
+      String(a.capture_date || '').localeCompare(String(b.capture_date || '')) ||
+      String(a.created_at || '').localeCompare(String(b.created_at || ''))).pop();
+    if (ultima) {
+      existSistemas = compSistemasKgPorAplicacion(
+        ultima.notes, datos.ingenioNorm || datos.ingenio);
+    }
+  }
+  const existTxt = (sistema) => {
+    const kg = existSistemas ? existSistemas[sistema] : null;
+    return kg === null || kg === undefined ? 'sin dato registrado'
+      : repFmtVisible(kg, lub[sistema]);
+  };
+  const lineaExistSistemas =
+    `- Chumaceras: ${existTxt('chumaceras')}; coronas: ${existTxt('coronas')} (último reporte de la semana).`;
+  const aplicacionTxt = ['chumaceras', 'coronas']
+    .filter((sistema) => lub[sistema])
+    .map((sistema) => `${nombreLub(lub[sistema])} EN ${sistema.toUpperCase()}`)
+    .join(' Y ');
+  const usoTxt = ['chumaceras', 'coronas']
+    .filter((sistema) => lub[sistema])
+    .map((sistema) => `${nombreLub(lub[sistema])} en ${sistema}`)
+    .join(' y ');
   const grupo = datos.grupo || repGrupoDeIngenio(datos.ingenioNorm || datos.ingenio);
   /* Resumen de parámetros: ciclos/tiempos del reporte diario del
    * ingenio (hoja 1 arriba a la derecha). Sin captura va «sin
@@ -951,16 +1209,19 @@ async function repGenerar025(plantilla, datos) {
     [/^INGENIO:/, `INGENIO: ${datos.ingenio}`],
     [/^Zafra:/, `Zafra:      ${datos.zafraCorta}`],
     [/de \d{4}\s*$/, `${datos.ingenio}, ${fechaTxt}`],
-    [/^APLICACIÓN DE LUBRICANTE/, `APLICACIÓN DE LUBRICANTE ${nombreLub(lub.chumaceras)} EN CHUMACERAS Y ${nombreLub(lub.coronas)} EN CORONAS DE TANDEM DE MOLINOS.`],
+    [/^APLICACIÓN DE LUBRICANTE/, `APLICACIÓN DE LUBRICANTE ${aplicacionTxt} DE TANDEM DE MOLINOS.`],
     [/^Ingenio .*zafra/i, `Ingenio ${datos.ingenio} zafra ${datos.zafra}. Semana del ${datos.semana.domingo} al ${datos.semana.sabado} (semana ${datos.numeroSemana || '—'}), ${diasConReporte} día(s) con reporte en la app.`],
-    [/^Semana \d+ acumulada/, `Semana ${datos.numeroSemana || '—'} (${diasConReporte} días con reporte): chumaceras ${totCh === null ? 'sin datos' : `${Math.round(totCh * 10) / 10} kg, ${prom(totCh)}`}; coronas ${totCo === null ? 'sin datos' : `${Math.round(totCo * 10) / 10} kg, ${prom(totCo)}`}.`],
+    [/^Semana \d+ acumulada/, `Semana ${datos.numeroSemana || '—'} (${diasConReporte} días con reporte): chumaceras ${totalTxt(totCh, 'chumaceras')}; coronas ${totalTxt(totCo, 'coronas')}${textoParamBR}.`],
     [/^Semana \d+ acumulada/, ''], // semanas acumuladas viejas de la plantilla: fuera
     [/^- Entradas a almacen/, datos.inventario
-      ? `- Existencia en almacén al último reporte: ${Object.entries(datos.inventario).filter(([, v]) => v != null).map(([k, v]) => `${k} ${v} tambos`).join(', ')}.`
+      ? `- Existencia en almacén al último reporte: ${Object.entries(datos.inventario).filter(([, v]) => v != null).map(([k, v]) => repEsBR(k)
+          ? `${nombreLub(k)} ${v} tambos (${Math.round(v * REP_LITROS_TAMBO_BR * 10) / 10} litros)`
+          : `${nombreLub(k)} ${v} tambos`).join(', ')}.`
       : '- Existencia en almacén: sin inventario registrado en la app esta semana.'],
-    [/^- Retiros de almacen/, `- Consumo de la semana: chumaceras ${totCh === null ? 'sin datos' : `${Math.round(totCh * 10) / 10} kg`}, coronas ${totCo === null ? 'sin datos' : `${Math.round(totCo * 10) / 10} kg`} (dato cotejado de la app).`],
-    [/^- Actualmente se usa/, `- Actualmente se usa ${nombreLub(lub.chumaceras)} en chumaceras y ${nombreLub(lub.coronas)} en coronas.`],
+    [/^- Retiros de almacen/, `- Consumo de la semana: chumaceras ${totCh === null ? 'sin datos' : repFmtVisible(totCh, lub.chumaceras)}, coronas ${totCo === null ? 'sin datos' : repFmtVisible(totCo, lub.coronas)} (dato cotejado de la app).`],
+    [/^- Actualmente se usa/, `- Actualmente se usa ${usoTxt}.`],
     [/^Existencia de lubricante en sistemas/, `Existencia de lubricante en sistemas al ${datos.semana.sabado}:`],
+    [/^46k: en tambo de coronas:/i, lineaExistSistemas],
     [/^Chumaceras: Tiempo de lubricación:/, lineaParam('chumaceras', 'Chumaceras')],
     [/^Coronas: Tiempo de lubricación:/, lineaParam('coronas', 'Coronas')],
     [/^Se consideran los parámetros/, (paramResumen.chumaceras || paramResumen.coronas)
@@ -977,9 +1238,18 @@ async function repGenerar025(plantilla, datos) {
    * la primera se sustituye por la semana actual; las demás se vacían
    * para no repetir ni dejar datos viejos. */
   let semanaVista = 0;
+  let existVista = 0;
   doc = doc.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, (parrafo) => {
     const completo = [...parrafo.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)]
       .map((m) => m[1]).join('');
+    /* Las 4 líneas «46k: ... -- kg» de existencia en sistemas de
+     * la plantilla: la primera se sustituye por la existencia
+     * real en la unidad de cada aplicación; las demás se vacían. */
+    if (/^46k: en /i.test(completo)) {
+      existVista++;
+      if (existVista === 1) return parrafo;
+      return parrafo.replace(/<w:t([^>]*)>[^<]*<\/w:t>/g, '<w:t$1></w:t>');
+    }
     if (!/^Semana \d+ acumulada/.test(completo)) return parrafo;
     semanaVista++;
     if (semanaVista === 1) return parrafo;
@@ -990,7 +1260,7 @@ async function repGenerar025(plantilla, datos) {
    * GRAFICAS DE CONSUMOS por las de la semana (una por día + hallazgos
    * abiertos), reutilizando el formato del primer párrafo de obs. */
   const obsNuevas = datos.observaciones.length
-    ? datos.observaciones
+    ? datos.observaciones.map((obs) => repTextoUnidadVisible(obs, lub))
     : ['Sin observaciones registradas en la app esta semana.'];
   doc = doc.replace(/(OBSERVACIONES:[\s\S]*?<\/w:p>)([\s\S]*?)(<w:p\b[^>]*>(?:(?!<w:p\b)[\s\S])*?GRAFICAS DE CONSUMOS)/,
     (todo, cabecera, bloque, graficas) => {
@@ -1062,6 +1332,13 @@ async function repGenerar025(plantilla, datos) {
     const aCache = (vals) => vals.map((v) => (v === null ? 0 : v));
     if (archivos.has(g.chart)) {
       let chartXml = dec.decode(archivos.get(g.chart));
+      /* La gráfica nativa embebida lleva las mismas series que la
+       * imagen: si BR, valores en litros/semana y título que lo dice. */
+      if (serie.esBR) {
+        const tituloChart = g.sistema === 'chumaceras' ? 'Chumaceras' : 'Coronas';
+        chartXml = chartXml.replace(`<a:t>${tituloChart}</a:t>`,
+          `<a:t>${tituloChart} (litros/semana)</a:t>`);
+      }
       chartXml = repSerieChart(chartXml, 0, aCache(serie.actual));
       chartXml = repSerieChart(chartXml, 1, aCache(serie.parametro));
       chartXml = repSerieChart(chartXml, 2, aCache(serie.anterior));
@@ -1353,5 +1630,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = { repGenerar023, repGenerar024, repGenerar025,
     repSemanaDe, repSabadoAnterior, repZipLeer, repZipEscribir,
     REP_GRUPO_POR_INGENIO, repGrupoDeIngenio, repParametrosResumen, repParametroDeNota,
-    repSeriesGrafica, repGraficaSvg, repProgramaCompendio };
+    repSeriesGrafica, repGraficaSvg, repProgramaCompendio,
+    repEsBR, repKgAVisible, repFmtVisible, repFmtDiaVisible,
+    repTextoUnidadVisible, repConsumoDeNota, repLubricantes };
 }
