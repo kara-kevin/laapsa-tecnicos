@@ -171,7 +171,9 @@ function repZipEscribir(archivos) {
 
 /* ---------- utilidades XML / celdas ---------- */
 function repEscXml(s) {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  // Sin caracteres de control inválidos en XML 1.0 (Excel repara la hoja).
+  return String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 function repFechaSerial(iso) { // yyyy-mm-dd -> serial Excel
@@ -182,6 +184,11 @@ function repColLetra(n) { // 1->A
   let s = '';
   while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
   return s;
+}
+function repColNumero(col) { // A->1, AA->27
+  let n = 0;
+  for (const ch of col) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
 }
 /* Parsea las filas de una hoja: Map fila -> {attrs, celdas: Map col->{s,t,inner,raw}} */
 function repParseHoja(xml) {
@@ -227,6 +234,7 @@ function repCeldaXml(col, fila, estilo, valor) {
  * sin valor nuevo quedan vacías con su estilo (formato intacto). */
 function repReconstruirHoja(xml, filasPlantilla, valores, filaMax) {
   let filasXml = '';
+  let colMax = 1;
   for (let r = 1; r <= filaMax; r++) {
     const plantilla = filasPlantilla.get(r);
     const vals = valores.get(r);
@@ -240,6 +248,7 @@ function repReconstruirHoja(xml, filasPlantilla, valores, filaMax) {
       (a.length - b.length) || a.localeCompare(b));
     let celdasXml = '';
     for (const col of ordenadas) {
+      colMax = Math.max(colMax, repColNumero(col));
       const estilo = plantilla && plantilla.celdas.get(col)
         ? plantilla.celdas.get(col).s : null;
       const valor = vals && vals.has(col) ? vals.get(col) : null;
@@ -249,8 +258,10 @@ function repReconstruirHoja(xml, filasPlantilla, valores, filaMax) {
   }
   let salida = xml.replace(/<sheetData>[\s\S]*?<\/sheetData>/,
     `<sheetData>${filasXml}</sheetData>`);
+  // La dimensión debe cubrir todas las celdas emitidas (hasta AI en
+  // el FOR-023); una dimensión menor hace que Excel repare la hoja.
   salida = salida.replace(/<dimension ref="[^"]*"\s*\/>/,
-    `<dimension ref="A1:${repColLetra(27)}${filaMax}"/>`);
+    `<dimension ref="A1:${repColLetra(colMax)}${filaMax}"/>`);
   return salida;
 }
 /* Deja solo merges/CF que caen dentro de filaMax. */
@@ -262,6 +273,31 @@ function repRecortarMergesYCF(xml, filaMax) {
   salida = salida.replace(/<conditionalFormatting sqref="([A-Z]+)(\d+):([A-Z]+)(\d+)">[\s\S]*?<\/conditionalFormatting>/g,
     (todo, c1, r1, c2, r2) => (Number(r2) <= filaMax ? todo : ''));
   return salida;
+}
+/* Quita calcChain.xml Y sus referencias: borrar solo el archivo
+ * deja [Content_Types].xml y workbook.xml.rels apuntando a una
+ * parte inexistente y Excel pide reparar. De paso pide recalcular
+ * al abrir, porque las fórmulas nuevas van sin valor en caché. */
+function repQuitarCalcChain(archivos) {
+  const dec = new TextDecoder(); const enc = new TextEncoder();
+  archivos.delete('xl/calcChain.xml');
+  if (archivos.has('[Content_Types].xml')) {
+    archivos.set('[Content_Types].xml', enc.encode(
+      dec.decode(archivos.get('[Content_Types].xml'))
+        .replace(/<Override PartName="\/xl\/calcChain\.xml"[^>]*\/>/, '')));
+  }
+  if (archivos.has('xl/_rels/workbook.xml.rels')) {
+    archivos.set('xl/_rels/workbook.xml.rels', enc.encode(
+      dec.decode(archivos.get('xl/_rels/workbook.xml.rels'))
+        .replace(/<Relationship\b[^>]*Target="calcChain\.xml"[^>]*\/>/, '')));
+  }
+  if (archivos.has('xl/workbook.xml')) {
+    archivos.set('xl/workbook.xml', enc.encode(
+      dec.decode(archivos.get('xl/workbook.xml'))
+        .replace(/<calcPr\b([^>]*?)\/>/, (todo, attrs) =>
+          /fullCalcOnLoad=/.test(attrs) ? todo
+            : `<calcPr${attrs} fullCalcOnLoad="1"/>`)));
+  }
 }
 
 /* ---------- datos ---------- */
@@ -292,8 +328,21 @@ function repNum(v) {
   return isFinite(n) ? n : null;
 }
 function repConsumoDeNota(notas, sistema) {
-  const m = new RegExp(`(?:consumo )?${sistema}\\s*([^,;]+?)\\s*kg`, 'i').exec(notas || '');
-  return m ? repNum(m[1]) : null;
+  /* Primero el consumo escrito/explícito: la regex suelta anterior
+   * pescaba la primera mención del sistema en las observaciones
+   * («bomba de lubricación de coronas...») y devolvía null, así
+   * que Ameca 17/12 perdía sus 9 kg de coronas en el FOR-023. */
+  const texto = notas || '';
+  const patrones = [
+    new RegExp(`consumo escrito[^.;]*?\\b${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*kg`, 'i'),
+    new RegExp(`consumo\\s+${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*kg`, 'i'),
+    new RegExp(`\\b${sistema}\\s*([\\d]+(?:[.,]\\d+)?)\\s*kg`, 'i'),
+  ];
+  for (const re of patrones) {
+    const m = re.exec(texto);
+    if (m) return repNum(m[1]);
+  }
+  return null;
 }
 function repInventarioDeNota(notas) {
   const m = /inventario tambos 46K\s*([^,;]+),\s*NTX\s*([^,;]+),\s*25000\s*([^;]+)/i.exec(notas || '');
@@ -401,13 +450,24 @@ function repExtenderMergesYCF023(xml, nDias) {
     let cfs = '';
     for (let i = 0; i < nDias; i++) {
       const b = 2 + i * 8;
+      // Prioridades únicas por regla en la hoja (repetirlas hace que
+      // Excel repare sheet1.xml). Se conserva el orden de la
+      // plantilla: >70 con número mayor que >60 en cada bloque.
+      let regla = 0;
       cfs += cfPlantilla.replace('sqref="D2:Q8"', `sqref="D${b}:Q${b + 6}"`)
-        .replace(/priority="\d+"/g, (m, off) => m); // prioridades repetidas: Excel las tolera por rango
+        .replace(/priority="\d+"/g, () => `priority="${i * 2 + (regla++ === 0 ? 2 : 1)}"`);
     }
-    salida = salida.replace(/<\/sheetData>/, `</sheetData>${cfs}`);
-    // conditionalFormatting va después de mergeCells en el esquema; moverlo ahí
-    salida = salida.replace(cfs, '');
-    salida = salida.replace(/<\/mergeCells>/, `</mergeCells>${cfs}`);
+    /* Orden del esquema de la hoja: mergeCells, phoneticPr,
+     * conditionalFormatting, pageMargins... Insertar el CF antes
+     * de phoneticPr (como quedaba) es lo que Excel marcó como
+     * error de XML en sheet1.xml el 21/12/2026 (Federico). */
+    if (/<phoneticPr\b[^>]*\/>/.test(salida)) {
+      salida = salida.replace(/<phoneticPr\b[^>]*\/>/, (m) => `${m}${cfs}`);
+    } else if (salida.includes('</mergeCells>')) {
+      salida = salida.replace(/<\/mergeCells>/, `</mergeCells>${cfs}`);
+    } else {
+      salida = salida.replace(/<\/sheetData>/, `</sheetData>${cfs}`);
+    }
   }
   return salida;
 }
@@ -536,7 +596,7 @@ async function repGenerar023(plantilla, datos) {
   if (totCo !== null) { poner2(4, 'T', Math.round(totCo * 10) / 10); poner2(4, 'R', { formula: 'T4/O4' }); }
   archivos.set('xl/worksheets/sheet2.xml',
     enc.encode(repRecortarMergesYCF(repReconstruirHoja(xml2, filas2, valores2, 17), 17)));
-  archivos.delete('xl/calcChain.xml');
+  repQuitarCalcChain(archivos);
   return repZipEscribir(archivos);
 }
 
@@ -655,7 +715,7 @@ async function repGenerar024(plantilla, datos) {
   }
   archivos.set('xl/worksheets/sheet1.xml', enc.encode(nueva));
   repLimpiarEvidencia024(archivos, dec, enc);
-  archivos.delete('xl/calcChain.xml');
+  repQuitarCalcChain(archivos);
   return repZipEscribir(archivos);
 }
 
@@ -1028,7 +1088,7 @@ async function repGenerar025(plantilla, datos) {
           });
         });
         emb.set(hojaNombre, enc.encode(hoja));
-        emb.delete('xl/calcChain.xml');
+        repQuitarCalcChain(emb);
         archivos.set(g.emb, repZipEscribir(emb));
       }
     }
