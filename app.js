@@ -710,7 +710,7 @@ function buildSelectors() {
   fillSelect($('reg-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('an-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('an-filtro-ingenio'), [{ value: '', label: 'Todos los ingenios' }, ...ingItems]);
-  fillSelect($('tk-ingenio'), ingItems, 'Elige el ingenio');
+  if ($('tk-ingenio')) fillSelect($('tk-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('rep-ingenio'), ingItems);
   fillSelect($('hist-ingenio'), [{ value: '', label: 'Todos' }, ...ingItems]);
   // In test mode the test user "Prueba" is selectable from the same technician list.
@@ -2294,7 +2294,7 @@ async function loadTablaStock() {
     el.innerHTML = `<p class="muted small">No se pudo cargar la tabla de stock (${esc(e.message || e)}).</p>`;
   }
 }
-$('tk-ingenio').addEventListener('change', loadTablaStock);
+if ($('tk-ingenio')) $('tk-ingenio').addEventListener('change', loadTablaStock);
 async function loadConsumos() {
   loadTablaStock();
   if (testMode) {
