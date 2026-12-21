@@ -16,11 +16,11 @@ const CG_PREF_KEY_V2 = 'laapsa_medicion_pref_v2'; /* por usuario y por medida */
 const CG_HIST_KEY = 'laapsa_consumo_guiado_v1';
 const CG_LECTURAS_KEY = 'laapsa_ultimas_medidas_v1';
 const CG_MEDIDAS = [
-  { id: 'trasvase', label: 'Tambo de trasvase', tipo: 'tambor', sistema: 'chumaceras', alturaCm: 76.2, legacy: 'chumaceras-trasvase' },
-  { id: 'coronas', label: 'Tambo de coronas', tipo: 'tambor', sistema: 'coronas', alturaCm: 76.2, legacy: 'coronas' },
+  { id: 'trasvase', label: 'Tambo de trasvase', tipo: 'tambor', sistema: 'chumaceras', alturaCm: 76.2, vacioLlenoCm: 16, legacy: 'chumaceras-trasvase' },
+  { id: 'coronas', label: 'Tambo de coronas', tipo: 'tambor', sistema: 'coronas', alturaCm: 76.2, vacioLlenoCm: 16, legacy: 'coronas' },
   { id: 'farval1', label: 'Tanque Farval 1', tipo: 'farval', sistema: 'chumaceras', alturaCm: 77, legacy: 'farval-1' },
   { id: 'farval2', label: 'Tanque Farval 2', tipo: 'farval', sistema: 'chumaceras', alturaCm: 77, legacy: 'farval-2' },
-  { id: 'transmisiones', label: 'Tambo de transmisiones abiertas', tipo: 'tambor', sistema: 'transmisiones', alturaCm: 76.2, legacy: 'transmisiones', soloAmeca: true },
+  { id: 'transmisiones', label: 'Tambo de transmisiones abiertas', tipo: 'tambor', sistema: 'transmisiones', alturaCm: 76.2, vacioLlenoCm: 16, legacy: 'transmisiones', soloAmeca: true },
 ];
 const CG_SISTEMAS = {
   chumaceras: { label: 'Chumaceras', circuit: 'Chumaceras', tankKind: 'Farval', tipo: 'farval' },
@@ -49,10 +49,14 @@ function cgConsumoMedidaKg(medida, lubricante, ayer, hoy) {
  * total si no se anotó) + lo gastado del nuevo (lleno -> hoy). */
 function cgConsumoCambioTamborKg(medida, lubricante, anterior, hoy, restante, pref) {
   const altura = medida.alturaCm;
+  /* Kevin 20/12/2026: un tambor completamente lleno, recién
+   * destapado, marca 16 cm de vacío (no 0). Vacío total al acabarse
+   * = 16 + altura de líquido. En nivel, lleno = altura. */
+  const vacioLleno = medida.vacioLlenoCm || 0;
   const restanteLectura = (restante === null || restante === undefined || isNaN(restante))
-    ? { valor: pref.modo === 'vacio' ? altura : 0, unidad: 'cm', modo: pref.modo }
+    ? { valor: pref.modo === 'vacio' ? altura + vacioLleno : 0, unidad: 'cm', modo: pref.modo }
     : { valor: restante, unidad: pref.unidad, modo: pref.modo };
-  const lleno = { valor: pref.modo === 'vacio' ? 0 : altura, unidad: 'cm', modo: pref.modo };
+  const lleno = { valor: pref.modo === 'vacio' ? vacioLleno : altura, unidad: 'cm', modo: pref.modo };
   return cgConsumoMedidaKg(medida, lubricante, anterior, restanteLectura) +
     cgConsumoMedidaKg(medida, lubricante, lleno, hoy);
 }
@@ -675,8 +679,9 @@ async function cgCalcularYGuardar() {
     }
     const dias = cgDiasEntre(anterior.fecha, hoy);
     if (dias < 1) { faltantes.push(`${medida.label}: la medida anterior no es de un día antes.`); continue; }
-    if (cgACm(valorHoy, pref.unidad) > medida.alturaCm + 5 ||
-        cgACm(anterior.valor, anterior.unidad) > medida.alturaCm + 5) {
+    const limiteCm = medida.alturaCm + (pref.modo === 'vacio' ? (medida.vacioLlenoCm || 0) : 0) + 5;
+    if (cgACm(valorHoy, pref.unidad) > limiteCm ||
+        cgACm(anterior.valor, anterior.unidad) > limiteCm) {
       avisos.push(`${medida.label}: una medida pasa la altura del tanque (${medida.alturaCm} cm), revisa vacío/nivel y unidad.`);
     }
     /* Factor con la densidad del lubricante de ESE sistema según el
