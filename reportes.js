@@ -35,7 +35,7 @@
  * trabajo/paro escritos en la hoja 1 del reporte diario (arriba
  * a la derecha) y se toma del último Registro del día del
  * ingenio. Sin captura: «sin parámetro registrado». */
-const REP_KG_TAMBO = { '46K': 180, Viscopren: 190, BR25000: 180 };
+const REP_KG_TAMBO = { '46K': 180, Viscopren: 190, BR25000: 178.4 };
 /* Grupo por ingenio para el campo GRUPO del reporte semanal,
  * confirmado por Kevin el 20/12/2026. La plantilla FOR-025 es de
  * Tres Valles y trae «GRUPO: Piasa»: sin este mapa, todos los

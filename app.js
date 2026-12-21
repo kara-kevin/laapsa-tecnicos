@@ -2086,7 +2086,7 @@ function promedioSemanalStock(capturas, consumos) {
  * o stock_items; en modo prueba, movimientos locales). Si ambas
  * aplicaciones usan el mismo lubricante, el almacén se reparte en
  * proporción al promedio de cada aplicación. */
-const KG_POR_TAMBO = { '46K': 180, Viscopren: 190, BR25000: 180 };
+const KG_POR_TAMBO = { '46K': 180, Viscopren: 190, BR25000: 178.4 };
 const NOMBRE_LUBRICANTE = { '46K': '46K', Viscopren: 'Viscopren NTX', BR25000: 'BR25000' };
 function claveLubricante(s) {
   const n = normTexto(s || '');

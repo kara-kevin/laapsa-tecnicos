@@ -169,7 +169,9 @@ function compParseInventario(notes) {
  * del corte anterior - existencia total de este corte + entradas.
  * Existencia total = tambos de almacén en kg + lo que queda sin
  * consumir en trasvase, coronas, transmisión y tanques Farval. */
-const COMP_KG_TAMBO = { '46K': 180, NTX: 190, BR25000: 180 };
+/* Kg por tambo lleno: BR25000 trae 200 litros (Kevin 21/12/2026)
+ * × densidad 0.892 = 178.4 kg, no 180. */
+const COMP_KG_TAMBO = { '46K': 180, NTX: 190, BR25000: 178.4 };
 /* Lo que queda sin consumir en sistemas, por aplicación:
  * chumaceras = trasvase + Farval 1 + Farval 2; coronas = su tambo;
  * transmisiones = su tambo (Ameca). null = sin dato de esa
@@ -274,7 +276,7 @@ function compExistenciaTotal(c) {
 function compEntradasKg(c) {
   const m = /entradas tambos 46K\s*([0-9]+(?:[.,][0-9]+)?),\s*NTX\s*([0-9]+(?:[.,][0-9]+)?),\s*25000\s*([0-9]+(?:[.,][0-9]+)?)/i.exec(c.notes || '');
   if (!m) return null;
-  return parseFloat(m[1]) * 180 + parseFloat(m[2]) * 190 + parseFloat(m[3]) * 180;
+  return parseFloat(m[1]) * 180 + parseFloat(m[2]) * 190 + parseFloat(m[3]) * 178.4;
 }
 async function loadCompendio() {
   const el = $('compendio-out');
