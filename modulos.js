@@ -701,13 +701,15 @@ async function cgCalcularYGuardar() {
   }
   if (!detalle.length) { showErr('Escribe al menos una medida de hoy.'); return; }
 
-  /* Balance por sistema: chumaceras = trasvase + Farval 1 + Farval 2. */
+  /* Balance por sistema: chumaceras = trasvase + Farval 1 + Farval 2.
+   * Si un Farval da más que antes es porque lo rellenaron: su kg sale
+   * negativo y se resta del trasvase (Kevin 20/12/2026). */
   const porSistema = {};
   detalle.forEach((d) => {
     const s = porSistema[d.medida.sistema] || (porSistema[d.medida.sistema] = { kg: 0, dias: d.dias, partes: [] });
     s.kg += d.kg;
     s.dias = Math.max(s.dias, d.dias);
-    s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha})${d.cambioTambor ? ` · se cambió el tambor${d.restante !== null && d.restante !== undefined ? `, quedaban ${d.restante}` : ', se acabó el anterior'}` : ''} = ${d.kg.toFixed(1)} kg`);
+    s.partes.push(`${d.medida.label}: ${d.anterior.valor} → ${d.valorHoy} ${d.pref.unidad === 'pulgadas' ? 'pulgadas' : 'cm'} (${d.pref.modo === 'vacio' ? 'vacío' : 'nivel'}, desde ${d.anterior.fecha})${d.cambioTambor ? ` · se cambió el tambor${d.restante !== null && d.restante !== undefined ? `, quedaban ${d.restante}` : ', se acabó el anterior'}` : ''}${d.medida.tipo === 'farval' && d.kg < 0 ? ' · se rellenó: ese lubricante de más se resta del trasvase' : ''} = ${d.kg.toFixed(1)} kg`);
     if (!s.fechaAnterior || d.anterior.fecha < s.fechaAnterior) s.fechaAnterior = d.anterior.fecha;
     if (!s.horaAnteriorGuardada && d.anterior.hora) s.horaAnteriorGuardada = d.anterior.hora;
   });
