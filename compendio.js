@@ -167,7 +167,10 @@ async function loadCompendio() {
     el.innerHTML = '<p class="muted">Solo nivel 3 (administradores).</p>'; return;
   }
   const fechaEl = $('compendio-semana');
-  if (fechaEl && !fechaEl.value) fechaEl.value = todayMX();
+  /* Abre en la última semana completa (domingo-sábado anterior):
+   * la semana en curso aún no tiene consumo y marcaba «sin
+   * reporte» (Kevin 20/12/2026). */
+  if (fechaEl && !fechaEl.value) fechaEl.value = compSumDias(todayMX(), -7);
   const domingo = compDomingo((fechaEl && fechaEl.value) || todayMX());
   const sabado = compSumDias(domingo, 6);
   const nota = $('compendio-semana-nota');
