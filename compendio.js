@@ -146,11 +146,15 @@ function compDiasEntre(a, b) {
 }
 function compParseKg(c) {
   const num = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? null : Number(v);
-  const m = /consumo(?:\s+escrito)?\s+chumaceras\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg/i.exec(c.notes || '');
+  const m = /consumo(?:\s+escrito)?\s+chumaceras\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg(?:,\s*transmisiones\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg)?/i.exec(c.notes || '');
+  /* Sin «/» después: «transmisión 76 kg/30 cm» es existencia en el
+   * tambo, no consumo (Ameca 15/12, el consumo era 12 kg). */
+  const mt = /transmisi[oó]n(?:es)?(?:\s+abiertas)?\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg(?!\s*\/)/i.exec(c.notes || '');
   const deNota = (s) => (!s || s === '—') ? null : num(s.replace(',', '.'));
   return {
     chumaceras: num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null),
     coronas: m ? deNota(m[2]) : null,
+    transmisiones: (m ? deNota(m[3]) : null) ?? (mt ? deNota(mt[1]) : null),
   };
 }
 function compParseInventario(notes) {
@@ -166,26 +170,104 @@ function compParseInventario(notes) {
  * Existencia total = tambos de almacén en kg + lo que queda sin
  * consumir en trasvase, coronas, transmisión y tanques Farval. */
 const COMP_KG_TAMBO = { '46K': 180, NTX: 190, BR25000: 180 };
-function compSistemasKg(notes) {
+/* Lo que queda sin consumir en sistemas, por aplicación:
+ * chumaceras = trasvase + Farval 1 + Farval 2; coronas = su tambo;
+ * transmisiones = su tambo (Ameca). null = sin dato de esa
+ * aplicación en el registro. */
+function compSistemasKgPorAplicacion(notes, ingenio) {
   const t = notes || '';
   const num = (re) => { const m = re.exec(t); return m ? parseFloat(m[1].replace(',', '.')) : null; };
-  let total = null;
-  const suma = (v) => { if (v !== null && !isNaN(v)) total = (total || 0) + v; };
+  const val = (x) => (!x || x === '—') ? null : parseFloat(String(x).replace(',', '.'));
+  const porAp = { chumaceras: null, coronas: null, transmisiones: null };
+  const suma = (ap, v) => {
+    if (v !== null && v !== undefined && !isNaN(v)) porAp[ap] = (porAp[ap] || 0) + v;
+  };
+  /* Existencias escritas en kg (foto/Kara). Si un sistema no trae kg
+   * escrito —registro manual del técnico—, se calcula desde su medida
+   * del mismo registro: tambos por NIVEL y Farval por VACÍO (Kevin),
+   * factor según lubricante del ingenio. Sin esto el balance contaba
+   * solo el almacén y un tambo recién puesto en trasvase/coronas
+   * parecía ya consumido. */
+  const lubs = (typeof lubricantesDeIngenio === 'function')
+    ? lubricantesDeIngenio(ingenio || '') : { chumaceras: '46K', coronas: '46K', transmisiones: '46K' };
+  const factor = (tipo, lub) => (typeof cgFactorKgCm === 'function')
+    ? cgFactorKgCm(tipo, lub || '46K')
+    : (tipo === 'farval' ? 1.496 : 2.345);
   const ex = /existencias kg trasvase\s*([0-9]+(?:[.,][0-9]+)?|—),\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 1\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 2\s*([0-9]+(?:[.,][0-9]+)?|—)/i.exec(t);
-  if (ex) { [1,2,3,4].forEach((i) => { if (ex[i] !== '—') suma(parseFloat(ex[i].replace(',', '.'))); }); return total; }
-  suma(num(/trasvase\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
-  suma(num(/(?:^|[,;]\s*)coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
-  suma(num(/Farval 1(?: y 2)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
-  suma(num(/Farval 2\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
-  suma(num(/transmisi[oó]n\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
-  return total;
+  const med = /medidas\s*\((cm|pulgadas)\)\s*trasvase\s*([0-9]+(?:[.,][0-9]+)?|—),\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 1\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 2\s*([0-9]+(?:[.,][0-9]+)?|—)/i.exec(t);
+  const traKg = num(/transmisi[oó]n existencia kg\s*([0-9]+(?:[.,][0-9]+)?)/i);
+  const traMed = /transmisi[oó]n medida\s*([0-9]+(?:[.,][0-9]+)?|—)\s*(cm|pulgadas)?/i.exec(t);
+  if (ex || med || traKg !== null || (traMed && traMed[1] !== '—')) {
+    const aCm = (v) => (med && /pulg/i.test(med[1])) ? v * 2.54 : v;
+    const partes = [
+      ['chumaceras', () => { const v = med ? val(med[2]) : null; return v === null ? null : aCm(v) * factor('tambor', lubs.chumaceras); }],
+      ['coronas', () => { const v = med ? val(med[3]) : null; return v === null ? null : aCm(v) * factor('tambor', lubs.coronas); }],
+      ['chumaceras', () => { const v = med ? val(med[4]) : null; return v === null ? null : Math.max(0, 77 - aCm(v)) * factor('farval', lubs.chumaceras); }],
+      ['chumaceras', () => { const v = med ? val(med[5]) : null; return v === null ? null : Math.max(0, 77 - aCm(v)) * factor('farval', lubs.chumaceras); }],
+    ];
+    partes.forEach(([ap, desdeMedida], i) => {
+      const escrito = ex ? val(ex[i + 1]) : null;
+      suma(ap, escrito !== null ? escrito : desdeMedida());
+    });
+    if (traKg !== null) suma('transmisiones', traKg);
+    else if (traMed && traMed[1] !== '—') {
+      const v = val(traMed[1]);
+      const cm = (traMed[2] && /pulg/i.test(traMed[2])) ? v * 2.54 : v;
+      suma('transmisiones', cm * factor('tambor', lubs.transmisiones || '46K'));
+    }
+    return porAp;
+  }
+  suma('chumaceras', num(/trasvase\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma('coronas', num(/(?:^|[,;]\s*)coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma('chumaceras', num(/Farval 1(?: y 2)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma('chumaceras', num(/Farval 2\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma('transmisiones', num(/transmisi[oó]n\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  return porAp;
+}
+function compSistemasKg(notes, ingenio) {
+  const porAp = compSistemasKgPorAplicacion(notes, ingenio);
+  const vals = Object.values(porAp).filter((v) => v !== null);
+  return vals.length ? vals.reduce((a, v) => a + v, 0) : null;
+}
+/* Promedio kg/día de los últimos 7 días de registro (Kevin
+ * 21/12/2026, para «para cuántos días alcanza» en el Compendio):
+ * fusiona Consumo del día (tank_logs) con Registro del día
+ * (captures manda en los sistemas que trae), último valor por
+ * fecha y sistema sumando tándems (Tala A+B juntos, como el
+ * Compendio). Con menos de 7 días reportados se promedian los que
+ * haya y se dice cuántos fueron. capturas: [{fecha, kg:{...}}];
+ * consumos: [{fecha, sistema, kgDia}]. */
+function compPromedioUltimos7(capturas, consumos) {
+  const porFechaSistema = new Map();
+  const acumular = (mapa, fecha, sistema, kg) => {
+    if (!fecha || !sistema || kg === null || kg === undefined || isNaN(Number(kg))) return;
+    const clave = `${fecha}|${sistema}`;
+    mapa.set(clave, (mapa.get(clave) || 0) + Number(kg));
+  };
+  (consumos || []).forEach((c) => { if (c) acumular(porFechaSistema, c.fecha, c.sistema, c.kgDia); });
+  const deCapturas = new Map();
+  (capturas || []).forEach((c) => {
+    if (!c || !c.kg) return;
+    ['chumaceras', 'coronas', 'transmisiones'].forEach((k) =>
+      acumular(deCapturas, c.fecha, k, c.kg[k]));
+  });
+  deCapturas.forEach((v, clave) => porFechaSistema.set(clave, v));
+  const promedio = {};
+  for (const ap of ['chumaceras', 'coronas', 'transmisiones']) {
+    const vals = [...porFechaSistema.entries()]
+      .filter(([k]) => k.endsWith('|' + ap)).map(([, v]) => v);
+    promedio[ap] = vals.length
+      ? { kgDia: vals.reduce((a, v) => a + v, 0) / vals.length, dias: vals.length }
+      : null;
+  }
+  return promedio;
 }
 function compExistenciaTotal(c) {
   const inv = compParseInventario(c.notes);
   if (!inv) return null;
   let total = 0, hay = false;
   Object.entries(inv).forEach(([k, v]) => { if (v !== null) { total += v * COMP_KG_TAMBO[k]; hay = true; } });
-  const sis = compSistemasKg(c.notes);
+  const sis = compSistemasKg(c.notes, c.ingenio);
   if (sis !== null) { total += sis; hay = true; }
   return hay ? total : null;
 }
@@ -233,6 +315,42 @@ async function loadCompendio() {
         porIngDia.set(`${base}|${normTexto(r.ingenio)}|${r.capture_date}`, { ...r, _base: base });
       });
     const dias = [...porIngDia.values()];
+    /* Consumo del día (tank_logs) de la semana elegida, para el
+     * promedio de los últimos 7 días de registro de «para cuántos
+     * días alcanza» (Kevin 21/12/2026). Si falla, el promedio
+     * sigue con captures y lo local de este teléfono. */
+    const consumosPorBase = {};
+    try {
+      const circuitoSistema = { chumaceras: 'chumaceras', coronas: 'coronas', transmisiones: 'transmisiones' };
+      const vistos = new Set();
+      const agregarTank = (t, ingenioNombre) => {
+        const sistema = circuitoSistema[normTexto(t.circuit || '')];
+        const fecha = String(t.log_date || '').slice(0, 10);
+        if (!sistema || !fecha || fecha < domingo || fecha > sabado || !ingenioNombre) return;
+        if (t.client_uuid) { if (vistos.has(t.client_uuid)) return; vistos.add(t.client_uuid); }
+        let kgDia = (t.consumption_24h_kg === null || t.consumption_24h_kg === undefined)
+          ? null : Number(t.consumption_24h_kg);
+        if ((kgDia === null || isNaN(kgDia)) && t.consumption_kg !== null && t.consumption_kg !== undefined) {
+          const horas = Number(t.hours_measured) || 24;
+          kgDia = Math.round((Number(t.consumption_kg) / (horas / 24)) * 10) / 10;
+        }
+        if (kgDia === null || isNaN(kgDia)) return;
+        const base = normTexto(String(ingenioNombre).split('·')[0]);
+        (consumosPorBase[base] = consumosPorBase[base] || [])
+          .push({ fecha, sistema, kgDia });
+      };
+      if (!testMode) {
+        const { data: tanks } = await sb.from('tank_logs')
+          .select('client_uuid,ingenio_id,log_date,circuit,consumption_24h_kg,consumption_kg,hours_measured,created_at')
+          .gte('log_date', domingo).lte('log_date', sabado)
+          .order('created_at', { ascending: true }).limit(5000);
+        (tanks || []).forEach((t) => agregarTank(t, ingenioNombrePorId(t.ingenio_id)));
+      }
+      for (const it of await localRows('tank_logs')) {
+        if (!testMode && it.testOnly) continue;
+        agregarTank(it.payload, it.payload.ingenio || ingenioNombrePorId(it.payload.ingenio_id));
+      }
+    } catch (e) { /* promedio solo con captures */ }
     /* Chumaceras/coronas cambiadas: conteo en hallazgos cuyo título
      * lo diga; si no hay registro, se muestra «—», no un cero. */
     let cambiadas = {};
@@ -314,6 +432,62 @@ async function loadCompendio() {
       const inv = invs.length ? compParseInventario(invs[invs.length - 1].notes) : null;
       const invFecha = invs.length ? invs[invs.length - 1].capture_date : null;
       const camb = cambiadas[base];
+      /* Para cuántos días alcanza el lubricante, por lubricante y
+       * aplicación (Kevin 21/12/2026): stock total (almacén en kg
+       * + lo que queda en sistemas) ÷ promedio kg/día de los
+       * últimos 7 días de registro (la semana elegida). Si dos
+       * aplicaciones comparten lubricante, el almacén se reparte
+       * en proporción a su promedio. Solo aplicaciones que LAAPSA
+       * lubrica en el ingenio. */
+      const lubsIng = (typeof lubricantesDeIngenio === 'function')
+        ? lubricantesDeIngenio(nombre) : { chumaceras: '46K', coronas: '46K' };
+      const NOMBRE_LUB = { '46K': '46K', Viscopren: 'Viscopren NTX', BR25000: 'BR25000' };
+      const aplicaciones = [
+        { clave: 'chumaceras', nombre: 'Chumaceras', lubricante: lubsIng.chumaceras },
+        { clave: 'coronas', nombre: 'Coronas', lubricante: lubsIng.coronas },
+        { clave: 'transmisiones', nombre: 'Transmisiones abiertas', lubricante: lubsIng.transmisiones },
+      ].filter((ap) => ap.lubricante);
+      const promedio7 = compPromedioUltimos7(
+        semana.map((r) => ({ fecha: r.capture_date, kg: compParseKg(r) })),
+        consumosPorBase[base] || []);
+      const sisUltimo = [...mios]
+        .sort((a, b) => String(a.capture_date).localeCompare(String(b.capture_date)) ||
+          String(a.hora || '').localeCompare(String(b.hora || '')))
+        .map((r) => compSistemasKgPorAplicacion(r.notes, r.ingenio))
+        .filter((s) => Object.values(s).some((v) => v !== null)).pop() || null;
+      const porLubricante = {};
+      aplicaciones.forEach((ap) => {
+        (porLubricante[ap.lubricante] = porLubricante[ap.lubricante] || []).push(ap);
+      });
+      const fmt1 = (v) => Math.round(v * 10) / 10;
+      const filasAlcanza = aplicaciones.map((ap) => {
+        const prom = promedio7[ap.clave];
+        const tambos = inv ? inv[ap.lubricante === 'Viscopren' ? 'NTX' : ap.lubricante] : null;
+        const kgAlmacenTotal = (tambos === null || tambos === undefined)
+          ? null : tambos * COMP_KG_TAMBO[ap.lubricante];
+        const compartido = porLubricante[ap.lubricante].length > 1;
+        let kgAlmacen = kgAlmacenTotal;
+        if (compartido && kgAlmacenTotal !== null) {
+          const sumaProm = porLubricante[ap.lubricante]
+            .reduce((a, otra) => a + (promedio7[otra.clave]?.kgDia || 0), 0);
+          kgAlmacen = sumaProm > 0 && prom
+            ? kgAlmacenTotal * (prom.kgDia / sumaProm)
+            : kgAlmacenTotal / porLubricante[ap.lubricante].length;
+        }
+        const kgSistemas = sisUltimo ? sisUltimo[ap.clave] : null;
+        const kgStock = (kgAlmacen === null && kgSistemas === null)
+          ? null : (kgAlmacen || 0) + (kgSistemas || 0);
+        const diasAlcanza = (kgStock !== null && prom && prom.kgDia > 0)
+          ? kgStock / prom.kgDia : null;
+        const color = diasAlcanza === null ? 'gris'
+          : diasAlcanza < 7 ? 'rojo' : diasAlcanza <= 14 ? 'amarillo' : 'verde';
+        const detalle = diasAlcanza === null
+          ? (kgStock === null ? 'stock sin registrar' : 'sin consumo en los últimos 7 días')
+          : `promedio ${fmt1(prom.kgDia)} kg/día (${prom.dias} día${prom.dias === 1 ? '' : 's'} de registro) · stock ${fmt1(kgStock)} kg` +
+            (kgSistemas !== null ? ` · sistemas ${fmt1(kgSistemas)} kg` : '') +
+            (kgAlmacenTotal !== null ? ` · almacén ${tambos} tambo(s)${compartido ? ' (compartido)' : ''}` : '');
+        return `<tr><td>Alcanza ${esc(NOMBRE_LUB[ap.lubricante] || ap.lubricante)} · ${ap.nombre}</td><td colspan="2">${diasAlcanza === null ? '—' : `<span class="estado-circulo ${color}"></span> <strong>${fmt1(diasAlcanza)} días</strong>`} <span class="muted small">(${esc(detalle)})</span></td></tr>`;
+      }).join('');
       const fila = (label, p, r) => `<tr><td>${label}</td><td>${prog ? fmt(p) : '<span class="muted">sin programa</span>'}</td><td><strong>${r === null ? '<span class="muted">sin reporte</span>' : fmt(r)}</strong></td></tr>`;
       return `<div class="card">
         <h3 style="margin-top:0"><span class="estado-circulo ${semaforo}"></span> ${esc(nombre)}</h3>
@@ -331,6 +505,7 @@ async function loadCompendio() {
         <tr><td>Balance semana (masas)</td><td colspan="2"><strong>${balanceSemana === null ? '<span class="muted">faltan cortes</span>' : fmt(balanceSemana)}</strong>${balanceNota ? ` <span class="muted small">(${balanceNota})</span>` : ''}</td></tr>
         <tr><td>Balance a la fecha (masas)</td><td colspan="2"><strong>${balanceFecha === null ? '<span class="muted">faltan cortes</span>' : fmt(balanceFecha)}</strong></td></tr>
         <tr><td>Existencia BR25000</td><td colspan="2"><strong>${inv && inv.BR25000 !== null ? inv.BR25000 + ' tambos' : '—'}</strong>${invFecha ? ` <span class="muted small">(inventario del ${invFecha})</span>` : ''}</td></tr>
+        ${filasAlcanza}
         </tbody></table></div>`;
     }).join('');
     el.innerHTML = tarjetas;

@@ -884,6 +884,12 @@ $('registrar-form').addEventListener('submit', async (e) => {
         `Farval 1 ${$('rd-med-farval1').value || '—'}, Farval 2 ${$('rd-med-farval2').value || '—'}; ` +
         `existencias kg trasvase ${($('rd-med-trasvase-kg')||{}).value || '—'}, coronas ${($('rd-med-coronas-kg')||{}).value || '—'}, ` +
         `Farval 1 ${($('rd-med-farval1-kg')||{}).value || '—'}, Farval 2 ${($('rd-med-farval2-kg')||{}).value || '—'}; ` +
+        (() => { const v = ($('rd-med-transmision')||{}).value;
+          if (v === undefined || v === null || v === '') return 'transmisión medida —; ';
+          const cm = $('rd-unidad').value === 'pulgadas' ? Number(v) * 2.54 : Number(v);
+          const lub = (typeof lubricantesDeIngenio === 'function' ? lubricantesDeIngenio(ingenioKey(ing)).transmisiones : null) || '46K';
+          const kg = (typeof cgFactorKgCm === 'function') ? cm * cgFactorKgCm('tambor', lub) : cm * 2.345;
+          return `transmisión medida ${v} ${$('rd-unidad').value}, existencia kg ${Math.round(kg * 10) / 10}; `; })() +
         `consumo chumaceras ${$('reg-consumo-dia').value || '—'} kg, coronas ${($('rd-consumo-coronas')||{}).value || '—'} kg, transmisiones ${($('rd-consumo-transmisiones')||{}).value || '—'} kg; ` +
         `consumo calculado ${$('rd-consumo-calc').value || '—'} kg/día; ` +
         `parámetro chumaceras: ${(($('rd-parametro-chumaceras')||{}).value || 'sin parámetro registrado').trim().replace(/[;\n]/g, ',')}; ` +
