@@ -380,6 +380,37 @@ const REP_COL_TEMP = {
   'Canera|Libre': 'H', 'Canera|Cople': 'I',
   '4a Maza|Libre': 'J', '4a Maza|Cople': 'K',
 };
+/* Merges y formato condicional (>60/>70) para todos los bloques
+ * del FOR-023 acumulativo: se replican los del primer bloque
+ * (filas 2-8) en cada día. */
+function repExtenderMergesYCF023(xml, nDias) {
+  const merges = [];
+  for (let i = 0; i < nDias; i++) {
+    const b = 2 + i * 8;
+    ['A','B','U','V','W','X','Y','Z'].forEach((c) => merges.push(`${c}${b}:${c}${b + 6}`));
+    ['R','S','T'].forEach((c) => merges.push(`${c}${b}:${c}${b + 5}`));
+    merges.push(`AA${b}:AI${b + 6}`);
+  }
+  let salida = xml.replace(/<mergeCells count="\d+">[\s\S]*?<\/mergeCells>/,
+    `<mergeCells count="${merges.length}">` +
+    merges.map((m) => `<mergeCell ref="${m}"/>`).join('') + '</mergeCells>');
+  const cfPlantilla = (/<conditionalFormatting sqref="D2:Q8">[\s\S]*?<\/conditionalFormatting>/
+    .exec(xml) || [])[0] || '';
+  salida = salida.replace(/<conditionalFormatting[\s\S]*?<\/conditionalFormatting>/g, '');
+  if (cfPlantilla) {
+    let cfs = '';
+    for (let i = 0; i < nDias; i++) {
+      const b = 2 + i * 8;
+      cfs += cfPlantilla.replace('sqref="D2:Q8"', `sqref="D${b}:Q${b + 6}"`)
+        .replace(/priority="\d+"/g, (m, off) => m); // prioridades repetidas: Excel las tolera por rango
+    }
+    salida = salida.replace(/<\/sheetData>/, `</sheetData>${cfs}`);
+    // conditionalFormatting va después de mergeCells en el esquema; moverlo ahí
+    salida = salida.replace(cfs, '');
+    salida = salida.replace(/<\/mergeCells>/, `</mergeCells>${cfs}`);
+  }
+  return salida;
+}
 async function repGenerar023(plantilla, datos) {
   const archivos = await repZipLeer(plantilla);
   const dec = new TextDecoder(); const enc = new TextEncoder();
@@ -401,12 +432,39 @@ async function repGenerar023(plantilla, datos) {
       if (ss[idx] !== undefined) poner(1, col, ss[idx]);
     }
   });
-  const dias = repDiasSemana(datos.semana);
-  const porDia = repUltimaPorDia(datos.captures);
+  /* Acumulativo de zafra: un bloque por día desde el primer dato
+   * (captura o temperatura) hasta el sábado de la semana elegida,
+   * no solo la semana (Kevin 20/12/2026). */
+  const capsTodas = datos.capturesTodas || datos.captures;
+  const tempsTodas = datos.temperaturesTodas || datos.temperatures;
+  const fechasTodas = [...new Set([
+    ...capsTodas.map((c) => c.capture_date),
+    ...tempsTodas.map((t) => t.capture_date),
+  ])].filter(Boolean).sort();
+  const dias = [];
+  if (fechasTodas.length) {
+    const d0 = new Date(fechasTodas[0] + 'T12:00:00');
+    const d1 = new Date(datos.semana.sabado + 'T12:00:00');
+    for (let d = new Date(d0); d <= d1; d = new Date(d.getTime() + 86400000)) {
+      dias.push(d.toISOString().slice(0, 10));
+    }
+  } else dias.push(...repDiasSemana(datos.semana));
+  /* Clonar bloques de la plantilla (8 filas/día) si faltan. */
+  const bloquesPlantilla = Math.max(1, Math.floor((Math.max(...filas.keys()) - 1) / 8));
+  for (let i = bloquesPlantilla; i < dias.length; i++) {
+    for (let k = 0; k < 8; k++) {
+      const origen = filas.get(2 + k);
+      if (origen) filas.set(2 + i * 8 + k, {
+        attrs: origen.attrs.replace(/\br="\d+"/, ` r="${2 + i * 8 + k}"`),
+        celdas: new Map([...origen.celdas].map(([col, celda]) => [col, { ...celda }])),
+      });
+    }
+  }
+  const porDia = repUltimaPorDia(capsTodas);
   dias.forEach((dia, i) => {
     const base = 2 + i * 8; // bloque de 8 filas por día, como la plantilla
     const cap = porDia.get(dia);
-    const tempsDia = datos.temperatures.filter((t) => t.capture_date === dia);
+    const tempsDia = tempsTodas.filter((t) => t.capture_date === dia);
     poner(base, 'A', repFechaSerial(dia));
     if (!cap && !tempsDia.length) {
       poner(base, 'B', 'Sin reporte');
@@ -439,9 +497,9 @@ async function repGenerar023(plantilla, datos) {
       poner(r, 'N', { formula: `AVERAGE(D${r}:M${r})` });
     }
   });
-  const filaMax = 2 + 7 * 8 - 1; // 57: una semana de bloques
+  const filaMax = 2 + dias.length * 8 - 1;
   let nueva1 = repReconstruirHoja(xml1, filas, valores, filaMax);
-  nueva1 = repRecortarMergesYCF(nueva1, filaMax);
+  nueva1 = repExtenderMergesYCF023(nueva1, dias.length);
   archivos.set('xl/worksheets/sheet1.xml', enc.encode(nueva1));
 
   /* Hoja «Consumos y rendimiento»: mismo formato; renglón de la semana
@@ -1147,6 +1205,10 @@ async function repDatosIngenio(ingenioKeySel, semana) {
     semana, numeroSemana,
     zafra: ZAFRA, zafraCorta: 'Z' + ZAFRA.replace(/^20(\d\d)-20(\d\d)$/, '$1-$2'),
     captures: capsSemana, temperatures: tempsSemana, anomalies,
+    /* FOR-023 acumulativo de zafra (Kevin 20/12/2026): todos los
+     * días desde el primer dato hasta el sábado elegido. */
+    capturesTodas: captures.filter((c) => c.capture_date && c.capture_date <= semana.sabado),
+    temperaturesTodas: temperatures.filter((t) => t.capture_date && t.capture_date <= semana.sabado),
     totales, inventario: ultimoInv, lubricantes, tambosPorSemana,
     parametrosResumen: repParametrosResumen(captures, semana.sabado),
     diasConReporte, tempMaxima, observaciones,
