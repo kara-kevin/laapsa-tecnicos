@@ -146,7 +146,7 @@ function compDiasEntre(a, b) {
 }
 function compParseKg(c) {
   const num = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? null : Number(v);
-  const m = /consumo chumaceras\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg/i.exec(c.notes || '');
+  const m = /consumo(?:\s+escrito)?\s+chumaceras\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg,\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg/i.exec(c.notes || '');
   const deNota = (s) => (!s || s === '—') ? null : num(s.replace(',', '.'));
   return {
     chumaceras: num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null),
