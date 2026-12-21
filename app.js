@@ -1040,12 +1040,11 @@ async function loadTecnicosHoy() {
 /* Consumos del día por ingenio (solo nivel 3, en Hoy): monitor que
  * se reinicia cada día porque solo lee registros de hoy
  * (America/Mexico_City); no borra históricos.
- * Fuentes, por sistema: 1) Registro del día en captures (manda si
- * trae la cifra: chumaceras en consumption_day_kg, coronas y
- * transmisiones en notes); 2) Consumo del día guardado sin Registro
- * del día: tank_logs de hoy en Supabase (consumption_24h_kg por
- * circuit, fuente compartida entre teléfonos) y, en este teléfono,
- * el historial/canónico local de Consumo del día. Antes Hoy solo
+ * Fuentes, por sistema: manda el Consumo del día calculado por el
+ * técnico con las medidas de tambores (tank_logs de hoy en Supabase,
+ * consumption_24h_kg por circuit, fuente compartida entre teléfonos,
+ * y el historial/canónico local de este teléfono); el Registro del
+ * día en captures solo respalda sistemas sin cálculo de tambores. Antes Hoy solo
  * leía captures y un consumo guardado en Consumo del día (que va a
  * tank_logs) no aparecía hasta guardar también el Registro del día
  * (bug reportado por Kevin 20/12/2026, Tres Valles 44/46.9).
@@ -1060,18 +1059,8 @@ function fusionarConsumosHoy(capturas, consumos) {
     }
     return porIngenio.get(k);
   };
-  /* Consumo del día (tank_logs/local): el más reciente por sistema. */
-  [...(consumos || [])]
-    .filter((c) => c && c.ingenio && c.sistema && c.kgDia !== null && c.kgDia !== undefined && !isNaN(Number(c.kgDia)))
-    .sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')))
-    .forEach((c) => {
-      const r = asegurar(c.ingenio);
-      r.kg[c.sistema] = Number(c.kgDia);
-      if (c.technician_name) r.technician_name = c.technician_name;
-      if (c.hora) r.hora = c.hora;
-    });
-  /* Registro del día (captures): manda sobre Consumo del día en los
-   * sistemas que trae; el que no trae queda del consumo guardado. */
+  /* Registro del día (captures): queda como respaldo en los
+   * sistemas que el Consumo del día no traiga. */
   [...(capturas || [])]
     .filter((c) => c && c.ingenio && c.kg)
     .sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')))
@@ -1081,6 +1070,17 @@ function fusionarConsumosHoy(capturas, consumos) {
       if (!sistemas.length) return;
       const r = asegurar(c.ingenio);
       sistemas.forEach((k) => { r.kg[k] = Number(c.kg[k]); });
+      if (c.technician_name) r.technician_name = c.technician_name;
+      if (c.hora) r.hora = c.hora;
+    });
+  /* Consumo del día calculado con medidas de tambores (tank_logs/
+   * local): manda sobre el Registro del día (Kevin 20/12/2026). */
+  [...(consumos || [])]
+    .filter((c) => c && c.ingenio && c.sistema && c.kgDia !== null && c.kgDia !== undefined && !isNaN(Number(c.kgDia)))
+    .sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')))
+    .forEach((c) => {
+      const r = asegurar(c.ingenio);
+      r.kg[c.sistema] = Number(c.kgDia);
       if (c.technician_name) r.technician_name = c.technician_name;
       if (c.hora) r.hora = c.hora;
     });
