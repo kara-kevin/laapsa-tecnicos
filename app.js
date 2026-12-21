@@ -2300,7 +2300,7 @@ async function loadConsumos() {
     // Local only: tank logs from the outbox.
     const tanks = (await localRows('tank_logs')).map((i) => i.payload).sort((a, b) => String(b.log_date).localeCompare(String(a.log_date))).slice(0, 20);
     $('tk-historial').innerHTML = tanks.length
-      ? tanks.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${tankKgFromRow(t).toFixed(2)} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
+      ? tanks.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(ingenioNombrePorId(t.ingenio_id) || 'Ingenio sin identificar')} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${tankKgFromRow(t).toFixed(2)} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
       : 'Sin registros de consumo aún.';
     return;
   }
@@ -2308,7 +2308,7 @@ async function loadConsumos() {
     const { data: dataCruda } = await sb.from('tank_logs').select('log_date,circuit,lubricant,consumption_kg,consumption_24h_kg,ingenio_id').order('log_date', { ascending: false }).limit(100);
     const data = filtrarPorIngenio(dataCruda, null, (t) => t.ingenio_id).slice(0, 20);
     $('tk-historial').innerHTML = data && data.length
-      ? data.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${t.consumption_kg ?? '—'} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
+      ? data.map((t) => `<div class="list-item">${esc(t.log_date)} · ${esc(ingenioNombrePorId(t.ingenio_id) || 'Ingenio sin identificar')} · ${esc(t.circuit)} · ${esc(t.lubricant)} · ${t.consumption_kg ?? '—'} kg (24 h: ${t.consumption_24h_kg ?? '—'} kg)</div>`).join('')
       : 'Sin registros de consumo aún.';
   } catch (e) { $('tk-historial').textContent = 'No se pudo cargar: ' + (e.message || e); }
 }
