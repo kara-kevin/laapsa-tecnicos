@@ -524,13 +524,15 @@ function repUltimaPorDia(captures) {
 
 /* ---------- FOR-023 ---------- */
 /* Columnas de temperatura D..M: Bagacera/Superior/Cañera/Cuarta/Donelly
- * libre/cople. La plantilla trae además L/M «inducida de intermedio»
- * que la app no captura: quedan vacías, como en días sin ese dato. */
+ * libre/cople. Donelly va en L/M, las columnas «inducida de
+ * intermedio» de la plantilla, como en los FOR-023 manuales
+ * (Kevin 21/12/2026: salían vacías aunque la base sí las trae). */
 const REP_COL_TEMP = {
   'Bagacera|Libre': 'D', 'Bagacera|Cople': 'E',
   'Superior|Libre': 'F', 'Superior|Cople': 'G',
   'Canera|Libre': 'H', 'Canera|Cople': 'I',
   '4a Maza|Libre': 'J', '4a Maza|Cople': 'K',
+  'Donelly|Libre': 'L', 'Donelly|Cople': 'M',
 };
 /* Merges y formato condicional (>60/>70) para todos los bloques
  * del FOR-023 acumulativo: se replican los del primer bloque
@@ -746,19 +748,23 @@ async function repGenerar023(plantilla, datos) {
   poner2(4, 'N', datos.numeroSemana || 1);
   poner2(4, 'O', diasConReporte);
   /* Totales de la semana en la unidad visible; el promedio Q/R
-   * sale por fórmula del total, así que hereda la unidad. El
-   * rendimiento U/V solo calcula si hay caña molida en P (la app
-   * no la captura): BR litros/ton = total/P, demás Gr/ton =
-   * total/P×1000, como la fórmula original de la plantilla. */
+   * es el total de la semana entre los días de la semana con
+   * consumo (datos.diasConReporte), NO entre O4, que son los
+   * días acumulados de zafra (Kevin 21/12/2026: el promedio
+   * salía bajo). El rendimiento U/V solo calcula si hay caña
+   * molida en P (la app no la captura): BR litros/ton =
+   * total/P, demás Gr/ton = total/P×1000, como la fórmula
+   * original de la plantilla. */
+  const diasSemanaConsumo = datos.diasConReporte || 7;
   if (totCh !== null) {
     poner2(4, 'S', repVisibleRedondeado(totCh, lub.chumaceras));
-    poner2(4, 'Q', { formula: 'S4/O4' });
+    poner2(4, 'Q', { formula: `S4/${diasSemanaConsumo}` });
     poner2(4, 'U', { formula: repEsBR(lub.chumaceras)
       ? 'IF(P4="","",S4/P4)' : 'IF(P4="","",(S4/P4)*1000)' });
   }
   if (totCo !== null) {
     poner2(4, 'T', repVisibleRedondeado(totCo, lub.coronas));
-    poner2(4, 'R', { formula: 'T4/O4' });
+    poner2(4, 'R', { formula: `T4/${diasSemanaConsumo}` });
     poner2(4, 'V', { formula: repEsBR(lub.coronas)
       ? 'IF(P4="","",T4/P4)' : 'IF(P4="","",(T4/P4)*1000)' });
   }
