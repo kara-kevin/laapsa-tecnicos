@@ -781,19 +781,23 @@ function buildTempGrid() {
   const sel = $('reg-temp-lado-inicio');
   if (sel) sel.value = ladoInicio;
   note.textContent = `${ingenioKey(ing)}: ${n} molinos · temperaturas en todos los ingenios · empiezas por el lado ${ladoInicio.toLowerCase()} (molino 1 → ${n}) y regresas por el lado ${otroLado.toLowerCase()} (molino ${n} → 1).`;
+  /* Ameca: las Donelly no se lubrican con grasa LAAPSA, no se les
+   * solicita temperatura (Kevin, 20/12/2026). */
+  const posiciones = ing.name === 'Ameca'
+    ? POSITIONS.filter((pos) => pos.db !== 'Donelly') : POSITIONS;
   const recorrido = [
     { side: ladoInicio, molinos: Array.from({ length: n }, (_, i) => i + 1) },
     { side: otroLado, molinos: Array.from({ length: n }, (_, i) => n - i) },
   ];
   let paso = 0;
-  const total = n * POSITIONS.length * 2;
+  const total = n * posiciones.length * 2;
   recorrido.forEach((tramo) => {
     const head = document.createElement('div');
     head.className = 'temp-tramo';
     head.textContent = `Lado ${tramo.side} · Molino ${tramo.molinos[0]} → Molino ${tramo.molinos[tramo.molinos.length - 1]}`;
     wrap.appendChild(head);
     tramo.molinos.forEach((m) => {
-      POSITIONS.forEach((pos) => {
+      posiciones.forEach((pos) => {
         paso++;
         const div = document.createElement('div');
         div.className = 'temp-cell';
