@@ -797,10 +797,11 @@ async function repGenerar023(plantilla, datos) {
 
 /* ---------- FOR-024 ---------- */
 /* La plantilla trae fotos de ejemplo con recuadro negro en la
- * evidencia fotográfica (grupos de dibujo en D/F/H). Como las fotos
- * reales no se incrustan, esos dibujos se quitan del archivo
- * generado y las celdas quedan limpias con su borde normal. Se
- * conserva el cuadro de texto «FOR-024» de A1. */
+ * evidencia fotográfica (grupos de dibujo en D/F/H): esos dibujos
+ * se quitan y en su lugar se incrusta la fotografía real de cada
+ * hallazgo en la columna D «Evidencia fotográfica del hallazgo»
+ * (y la del cierre en H), Kevin 22/12/2026. Se conserva el cuadro
+ * de texto «FOR-024» de A1. */
 function repLimpiarEvidencia024(archivos, dec, enc) {
   const nombreDibujo = 'xl/drawings/drawing1.xml';
   if (!archivos.has(nombreDibujo)) return;
@@ -827,6 +828,68 @@ function repLimpiarEvidencia024(archivos, dec, enc) {
     return '';
   });
   archivos.set(nombreRels, enc.encode(rels));
+}
+/* Dimensiones de una foto JPEG/PNG desde sus bytes (para encajarla
+ * en la celda sin deformarla); null si no se reconoce. */
+function repFotoDimensiones(bytes) {
+  try {
+    if (bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return { w: dv.getUint32(16), h: dv.getUint32(20) };
+    }
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < bytes.length) {
+        if (bytes[i] !== 0xff) { i++; continue; }
+        const marcador = bytes[i + 1];
+        const largo = (bytes[i + 2] << 8) + bytes[i + 3];
+        if (marcador >= 0xc0 && marcador <= 0xcf && marcador !== 0xc4 && marcador !== 0xc8 && marcador !== 0xcc) {
+          return { h: (bytes[i + 5] << 8) + bytes[i + 6], w: (bytes[i + 7] << 8) + bytes[i + 8] };
+        }
+        i += 2 + largo;
+      }
+    }
+  } catch (e) { /* sin dimensiones: se llena la celda */ }
+  return null;
+}
+/* Ancla de imagen dentro del bloque de 3 filas del hallazgo
+ * (filas base..base+2, 1-based), columna col (0-based: D=3, H=7).
+ * La columna D/H mide 30.66 (≈220 px) y el bloque ≈130 pt de
+ * alto; la foto se encaja centrada conservando su proporción. */
+function repAnclaFoto024(col, base, id, nombre, rId, bytes) {
+  const EMU_POR_PX = 9525;
+  const celdaW = 220 * EMU_POR_PX;
+  const filasPt = [14.55, 14.55, 100.95];
+  const celdaH = Math.round(filasPt.reduce((a, b) => a + b, 0) * 12700);
+  const dim = repFotoDimensiones(bytes);
+  let w = celdaW - 4 * EMU_POR_PX; let h = celdaH - 4 * EMU_POR_PX;
+  if (dim && dim.w > 0 && dim.h > 0) {
+    const escala = Math.min(w / dim.w, h / dim.h);
+    w = Math.round(dim.w * escala); h = Math.round(dim.h * escala);
+  }
+  const x0 = Math.round((celdaW - w) / 2);
+  const y0 = Math.round((celdaH - h) / 2);
+  const filaDe = (y) => {
+    let resto = y;
+    for (let k = 0; k < 3; k++) {
+      const alto = Math.round(filasPt[k] * 12700);
+      if (resto < alto || k === 2) return { fila: base - 1 + k, off: Math.min(resto, alto) };
+      resto -= alto;
+    }
+    return { fila: base + 1, off: 0 };
+  };
+  const desde = filaDe(y0); const hasta = filaDe(y0 + h);
+  return `<xdr:twoCellAnchor editAs="oneCell">`
+    + `<xdr:from><xdr:col>${col}</xdr:col><xdr:colOff>${x0}</xdr:colOff>`
+    + `<xdr:row>${desde.fila}</xdr:row><xdr:rowOff>${desde.off}</xdr:rowOff></xdr:from>`
+    + `<xdr:to><xdr:col>${col}</xdr:col><xdr:colOff>${x0 + w}</xdr:colOff>`
+    + `<xdr:row>${hasta.fila}</xdr:row><xdr:rowOff>${hasta.off}</xdr:rowOff></xdr:to>`
+    + `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="${nombre}"/><xdr:cNvPicPr/></xdr:nvPicPr>`
+    + `<xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${rId}"/>`
+    + `<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>`
+    + `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w}" cy="${h}"/></a:xfrm>`
+    + `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`
+    + `<xdr:clientData/></xdr:twoCellAnchor>`;
 }
 async function repGenerar024(plantilla, datos) {
   const archivos = await repZipLeer(plantilla);
@@ -874,14 +937,15 @@ async function repGenerar024(plantilla, datos) {
     poner(base, 'A', i + 1);
     if (a.anomaly_date) poner(base, 'B', repFechaSerial(String(a.anomaly_date).slice(0, 10)));
     poner(base, 'C', repTextoUnidadVisible(
-      [a.title, a.description].filter(Boolean).join('. '), lubs024));
+      [a.title, a.description,
+        a.status === 'cerrada' && a.closure_notes ? `Cierre: ${a.closure_notes}` : null,
+      ].filter(Boolean).join('. '), lubs024));
     if (a.responsible) poner(base, 'E', a.responsible);
     if (a.status === 'cerrada' && a.closure_date) {
       poner(base, 'G', repFechaSerial(String(a.closure_date).slice(0, 10)));
-      if (a.closure_notes) poner(base, 'H', repTextoUnidadVisible(a.closure_notes, lubs024));
     }
-    /* Columnas D/F/H de evidencia fotográfica: las fotos viven en
-     * Supabase (bucket privado) y no se incrustan; quedan vacías. */
+    /* D = evidencia fotográfica del hallazgo y H = del cierre:
+     * las fotos se incrustan abajo como imágenes del dibujo. */
   });
   /* Primera columna = estatus del bloque completo (Kevin
    * 20/12/2026): rojo si sigue abierto (sin fecha de cierre),
@@ -915,6 +979,36 @@ async function repGenerar024(plantilla, datos) {
   }
   archivos.set('xl/worksheets/sheet1.xml', enc.encode(nueva));
   repLimpiarEvidencia024(archivos, dec, enc);
+  /* Fotografías reales: D (hallazgo) y H (cierre), una por bloque. */
+  const fotos024 = [];
+  hallazgos.forEach((a, i) => {
+    if (a._fotoHallazgo && a._fotoHallazgo.bytes) {
+      fotos024.push({ col: 3, base: 2 + i * 3, foto: a._fotoHallazgo, nombre: `Evidencia hallazgo ${i + 1}` });
+    }
+    if (a._fotoCierre && a._fotoCierre.bytes) {
+      fotos024.push({ col: 7, base: 2 + i * 3, foto: a._fotoCierre, nombre: `Evidencia cierre ${i + 1}` });
+    }
+  });
+  if (fotos024.length && archivos.has('xl/drawings/drawing1.xml')) {
+    let dibujo = dec.decode(archivos.get('xl/drawings/drawing1.xml'));
+    const nombreRels = 'xl/drawings/_rels/drawing1.xml.rels';
+    let rels = archivos.has(nombreRels) ? dec.decode(archivos.get(nombreRels)) : '';
+    const idsUsados = new Set([...rels.matchAll(/\bId="rId(\d+)"/g)].map((m) => Number(m[1])));
+    let siguienteRId = 1;
+    const anclas = fotos024.map((f, i) => {
+      while (idsUsados.has(siguienteRId)) siguienteRId++;
+      const rId = `rId${siguienteRId++}`;
+      const ext = f.foto.ext === 'png' ? 'png' : 'jpeg';
+      const media = `xl/media/evidencia${i + 1}.${ext}`;
+      archivos.set(media, f.foto.bytes);
+      rels = rels.replace('</Relationships>',
+        `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/evidencia${i + 1}.${ext}"/></Relationships>`);
+      return repAnclaFoto024(f.col, f.base, 100 + i, f.nombre, rId, f.foto.bytes);
+    }).join('');
+    dibujo = dibujo.replace('</xdr:wsDr>', `${anclas}</xdr:wsDr>`);
+    archivos.set('xl/drawings/drawing1.xml', enc.encode(dibujo));
+    if (rels) archivos.set(nombreRels, enc.encode(rels));
+  }
   repQuitarCalcChain(archivos);
   return repZipEscribir(archivos);
 }
@@ -1380,7 +1474,7 @@ async function repGenerar025(plantilla, datos) {
 }
 
 /* ---------- armado de datos desde la app ---------- */
-async function repDatosIngenio(ingenioKeySel, semana) {
+async function repDatosIngenio(ingenioKeySel, semana, conFotos024) {
   const ing = INGENIOS.find((i) => ingenioKey(i) === ingenioKeySel);
   const ingId = ingenioIdByKey(ingenioKeySel);
   let captures = []; let temperatures = []; let anomalies = [];
@@ -1410,7 +1504,7 @@ async function repDatosIngenio(ingenioKeySel, semana) {
   if (testMode) {
     captures = localesCaps;
     temperatures = (await localRows('temperature_readings')).map((i) => i.payload);
-    anomalies = (await localRows('anomalies')).map((i) => i.payload)
+    anomalies = (await localRows('anomalies')).map((i) => ({ ...i.payload, _photoBlob: i.photoBlob || null }))
       .filter((a) => !a.ingenio_id || a.ingenio_id === ingId);
     (await localRows('tank_logs')).map((i) => i.payload)
       .filter((t) => !ingId || !t.ingenio_id || t.ingenio_id === ingId)
@@ -1421,7 +1515,7 @@ async function repDatosIngenio(ingenioKeySel, semana) {
     const [rc, rt, ra, rk] = await Promise.all([
       q('captures', 'client_uuid,capture_date,technician_name,consumption_day_kg,notes,farval_pump,work_cycles,rest_minutes,created_at,ingenio_id'),
       q('temperature_readings', 'capture_date,molino,position,side,temperature_c,created_at,ingenio_id'),
-      q('anomalies', 'id,client_uuid,title,description,status,anomaly_date,responsible,closure_date,closure_notes,created_at,ingenio_id'),
+      q('anomalies', 'id,client_uuid,title,description,status,anomaly_date,responsible,closure_date,closure_notes,created_at,ingenio_id,photo_path,closure_photo_path'),
       q('tank_logs', 'client_uuid,log_date,circuit,consumption_24h_kg,consumption_kg,hours_measured,created_at,ingenio_id'),
     ]);
     captures = rc.data || []; temperatures = rt.data || []; anomalies = ra.data || [];
@@ -1430,7 +1524,8 @@ async function repDatosIngenio(ingenioKeySel, semana) {
     const uuids = new Set(captures.map((c) => c.client_uuid));
     captures = captures.concat(localesCaps.filter((c) => !uuids.has(c.client_uuid)));
     const uuidsA = new Set(anomalies.map((a) => a.client_uuid));
-    anomalies = anomalies.concat((await localRows('anomalies')).map((i) => i.payload)
+    anomalies = anomalies.concat((await localRows('anomalies'))
+      .map((i) => ({ ...i.payload, _photoBlob: i.photoBlob || null }))
       .filter((a) => a.ingenio_id === ingId && !uuidsA.has(a.client_uuid)));
     (await localRows('tank_logs')).map((i) => i.payload)
       .filter((t) => t.ingenio_id === ingId && !tankUuids.has(t.client_uuid))
@@ -1539,6 +1634,38 @@ async function repDatosIngenio(ingenioKeySel, semana) {
     tambosPorSemana.chumaceras.push(...Array(26).fill(null));
     tambosPorSemana.coronas.push(...Array(26).fill(null));
   }
+  /* FOR-024 (Kevin 22/12/2026): la fotografía va incrustada en la
+   * columna «Evidencia fotográfica del hallazgo» (D) y la del
+   * cierre en H. Se descargan del bucket privado; si una falla
+   * (sin red), esa celda queda vacía y se avisa al descargar. */
+  let fotos024Faltantes = 0;
+  if (conFotos024) {
+    const bajar = async (a, path, campo) => {
+      try {
+        if (campo === '_fotoHallazgo' && a._photoBlob) {
+          a[campo] = { bytes: new Uint8Array(await a._photoBlob.arrayBuffer()),
+            ext: /png/.test(a._photoBlob.type || '') ? 'png' : 'jpeg' };
+          return;
+        }
+        if (campo === '_fotoCierre' && a.closure_photo_local) {
+          const blob = await (await fetch(a.closure_photo_local)).blob();
+          a[campo] = { bytes: new Uint8Array(await blob.arrayBuffer()),
+            ext: /png/.test(blob.type || '') ? 'png' : 'jpeg' };
+          return;
+        }
+        if (!path || testMode || typeof sb === 'undefined') return;
+        const bucket = (typeof BUCKET !== 'undefined' && BUCKET) || 'anomaly-photos';
+        const { data, error } = await sb.storage.from(bucket).download(path);
+        if (error || !data) throw error || new Error('sin foto');
+        a[campo] = { bytes: new Uint8Array(await data.arrayBuffer()),
+          ext: /\.png$/i.test(path) || /png/.test(data.type || '') ? 'png' : 'jpeg' };
+      } catch (e) { fotos024Faltantes++; }
+    };
+    await Promise.all(anomalies.flatMap((a) => [
+      bajar(a, a.photo_path, '_fotoHallazgo'),
+      bajar(a, a.closure_photo_path, '_fotoCierre'),
+    ]));
+  }
   return {
     ingenio: ingenioKeySel,
     grupo: repGrupoDeIngenio(ing ? ing.name : ingenioKeySel),
@@ -1553,7 +1680,7 @@ async function repDatosIngenio(ingenioKeySel, semana) {
     capturesTodas: captures.filter((c) => c.capture_date && c.capture_date <= semana.sabado),
     temperaturesTodas: temperatures.filter((t) => t.capture_date && t.capture_date <= semana.sabado),
     totales, inventario: ultimoInv, lubricantes, tambosPorSemana,
-    parametrosResumen: repParametrosResumen(captures, semana.sabado),
+    parametrosResumen: repParametrosResumen(captures, semana.sabado), fotos024Faltantes,
     diasConReporte, tempMaxima, observaciones,
   };
 }
@@ -1570,7 +1697,7 @@ async function repDescargar(tipo) {
   const semana = repSemanaDe(fechaSel);
   estado.textContent = 'Generando reporte…';
   try {
-    const datos = await repDatosIngenio(ingenioSel, semana);
+    const datos = await repDatosIngenio(ingenioSel, semana, tipo === '024');
     const plantillaUrl = {
       '023': 'formatos/FOR-023_plantilla.xlsx',
       '024': 'formatos/FOR-024_plantilla.xlsx',
@@ -1606,7 +1733,9 @@ async function repDescargar(tipo) {
           ? ' Parámetro de la gráfica sin programa en el compendio para este ingenio: va en blanco.'
           : ''))
       : '';
-    estado.textContent = `Descargado ${nombres[tipo]} · semana ${semana.domingo} al ${semana.sabado} · ${datos.diasConReporte} día(s) con reporte.${avisoParam}`;
+    const avisoFotos = tipo === '024' && datos.fotos024Faltantes
+      ? ` Ojo: ${datos.fotos024Faltantes} foto(s) de evidencia no se pudieron descargar (revisa tu conexión) y su celda quedó vacía.` : '';
+    estado.textContent = `Descargado ${nombres[tipo]} · semana ${semana.domingo} al ${semana.sabado} · ${datos.diasConReporte} día(s) con reporte.${avisoParam}${avisoFotos}`;
   } catch (e) {
     estado.textContent = 'No se pudo generar: ' + (e.message || e);
   }

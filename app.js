@@ -620,6 +620,9 @@ async function showApp() {
   if (typeof aplicarAsignacion === 'function') aplicarAsignacion();
   if (typeof cargarPermisos === 'function') cargarPermisos();
   if (!testMode && navigator.onLine) { await asegurarPerfilPropio(); flushOutbox(); }
+  if (typeof pedirConfirmacionPasswordSiFalta === 'function') {
+    setTimeout(() => pedirConfirmacionPasswordSiFalta(), 1200);
+  }
 }
 function showLogin() {
   $('login-view').classList.remove('hidden');

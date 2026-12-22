@@ -195,14 +195,66 @@ document.addEventListener('change', (e) => {
  * leer. La app guarda una copia en user_passwords (RLS: solo nivel 3
  * la lee) cada vez que el usuario crea su contraseña o inicia sesión
  * correctamente, y cuando un administrador la cambia. */
+const COPIA_PASS_KEY = 'laapsa_copia_password_v1';
 async function guardarCopiaPassword(user, tecnico, correo, password) {
-  if (!user || !user.id || !password || testMode) return;
+  if (!user || !user.id || !password || testMode) return false;
   try {
-    await sb.from('user_passwords').upsert({
+    const { error } = await sb.from('user_passwords').upsert({
       user_id: user.id, tecnico: tecnico || '', correo: correo || user.email || '',
       password, updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id' });
-  } catch (e) { /* tabla aún no aplicada: no bloquear el ingreso */ }
+    if (error) throw error;
+    try { localStorage.setItem(COPIA_PASS_KEY, user.id); } catch (e) { /* */ }
+    return true;
+  } catch (e) { return false; /* no bloquear el ingreso */ }
+}
+/* Kevin 22/12/2026: en Usuarios no salían las contraseñas nivel 2.
+ * Causa: los técnicos entraron antes de que existiera la copia y su
+ * sesión persistente nunca vuelve a pedir contraseña, así que nunca
+ * se guardó. Una sola vez por teléfono se les pide confirmarla (se
+ * verifica contra Auth) y queda registrada para nivel 3. «Ahora no»
+ * lo pospone un día; no bloquea el trabajo de campo. */
+function pedirConfirmacionPasswordSiFalta() {
+  if (testMode || !currentUser || !navigator.onLine) return;
+  try {
+    if (localStorage.getItem(COPIA_PASS_KEY) === currentUser.id) return;
+    const pospuesto = Number(localStorage.getItem(COPIA_PASS_KEY + '_pospuesto') || 0);
+    if (Date.now() - pospuesto < 86400000) return;
+  } catch (e) { /* */ }
+  if (document.getElementById('confirmar-pass-modal')) return;
+  const modal = document.createElement('div');
+  modal.id = 'confirmar-pass-modal';
+  modal.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:70;display:flex;align-items:center;justify-content:center;padding:18px');
+  modal.innerHTML = `<div class="card" style="max-width:420px;width:100%">
+    <h3>Confirma tu contraseña</h3>
+    <p>Escribe una vez tu contraseña actual de la app. Queda registrada para que el administrador pueda ayudarte si un día la olvidas.</p>
+    <input id="confirmar-pass-input" type="password" autocomplete="current-password" placeholder="Tu contraseña">
+    <p id="confirmar-pass-msg" class="muted small"></p>
+    <button class="btn btn-primary" type="button" id="confirmar-pass-ok">Confirmar</button>
+    <button class="btn btn-ghost" type="button" id="confirmar-pass-luego">Ahora no</button>
+  </div>`;
+  document.body.appendChild(modal);
+  const cerrar = () => modal.remove();
+  modal.querySelector('#confirmar-pass-luego').addEventListener('click', () => {
+    try { localStorage.setItem(COPIA_PASS_KEY + '_pospuesto', String(Date.now())); } catch (e) { /* */ }
+    cerrar();
+  });
+  modal.querySelector('#confirmar-pass-ok').addEventListener('click', async () => {
+    const pass = modal.querySelector('#confirmar-pass-input').value;
+    const msg = modal.querySelector('#confirmar-pass-msg');
+    if (!pass) { msg.textContent = 'Escribe tu contraseña.'; return; }
+    msg.textContent = 'Verificando…';
+    const correo = correoActual();
+    const { data, error } = await sb.auth.signInWithPassword({ email: correo, password: pass });
+    if (error || !data || !data.user) {
+      msg.textContent = 'Esa no es tu contraseña actual. Revísala e inténtalo de nuevo.';
+      return;
+    }
+    const id = (typeof identidadGuardada === 'function') ? identidadGuardada() : null;
+    const ok = await guardarCopiaPassword(data.user, (id && id.nombre) || '', correo, pass);
+    if (!ok) { msg.textContent = 'No se pudo registrar. Revisa tu conexión e inténtalo de nuevo.'; return; }
+    cerrar();
+  });
 }
 
 /* ---------- Pestaña Usuarios (solo nivel 3) ---------- */
@@ -255,7 +307,7 @@ async function pintarUsuariosNivel3() {
         <div class="muted small">${esc(u.correo)}</div>
         <div>Contraseña: ${copia && copia.password
           ? `<strong>${esc(copia.password)}</strong>`
-          : '<span class="muted">sin registro todavía, se guarda cuando inicie sesión o le cambies la contraseña</span>'}</div>
+          : '<span class="muted">sin registro todavía: se guarda cuando confirme su contraseña al abrir la app, inicie sesión o le cambies la contraseña</span>'}</div>
         <button class="btn btn-ghost" type="button" data-cambiar-pass="${esc(u.correo)}" data-nombre="${esc(u.nombre)}">Cambiar contraseña</button>
       </div>`;
     }).join('');
