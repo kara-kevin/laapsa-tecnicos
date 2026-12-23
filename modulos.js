@@ -39,6 +39,9 @@ function cgFactorKgCm(tipo, lubricante, ingenio) {
    * 76 cm de grasa y 190 kg, o sea 2.50 kg/cm exactos. */
   if (tipo === 'tambor' && lubricante === 'Viscopren') return cgEsPanuco(ingenio) ? 2.50 : 2.54;
   const den = (typeof densities !== 'undefined' && densities[lubricante]) || CG_DENSIDADES[lubricante] || 0.9;
+  /* Pánuco (Kevin 23/12/2026): tanque Farval 1.50972 kg/cm con NTX
+   * (densidad 0.889); con otro lubricante se escala por densidad. */
+  if (tipo === 'farval' && cgEsPanuco(ingenio)) return 1.50972 * (den / 0.889);
   return CG_FACTOR_46K[tipo] * (den / 0.9);
 }
 /* Medidas del tambor según lubricante (Kevin 20/12/2026): 87 cm de
@@ -1024,7 +1027,7 @@ async function cgSincronizar(row, sistema, finalKgDia) {
     technician_id: currentUser.id, tank_kind: sistema.tankKind, circuit: sistema.circuit,
     lubricant: row.lubricante,
     density_used: (typeof densities !== 'undefined' && densities[row.lubricante]) || CG_DENSIDADES[row.lubricante] || 0.9,
-    radius_cm: sistema.tipo === 'farval' ? 23 : Math.round(Math.sqrt(factor * 1000 / (Math.PI * ((typeof densities !== 'undefined' && densities[row.lubricante]) || CG_DENSIDADES[row.lubricante] || 0.9))) * 100) / 100,
+    radius_cm: Math.round(Math.sqrt(factor * 1000 / (Math.PI * ((typeof densities !== 'undefined' && densities[row.lubricante]) || CG_DENSIDADES[row.lubricante] || 0.9))) * 100) / 100,
     vacuum_start_cm: Math.round(deltaCm * 100) / 100, vacuum_end_cm: 0,
     hours_measured: row.horasEfectivas || (row.dias ? row.dias * 24 : 24),
     consumption_24h_kg: kgDiaFinal,
