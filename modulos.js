@@ -422,7 +422,7 @@ function cgPintarCampos() {
   const conAyer = $('cg-con-ayer') && $('cg-con-ayer').checked;
   document.querySelectorAll('.cg-ayer').forEach((el) => el.classList.toggle('hidden', !conAyer));
   const fechaWrap = $('cg-fecha-anterior-wrap');
-  if (fechaWrap) fechaWrap.classList.toggle('hidden', !conAyer);
+  if (fechaWrap) { fechaWrap.classList.toggle('hidden', !conAyer); const det=fechaWrap.closest('details'); if(det&&conAyer)det.open=true; }
   /* La fecha anterior NO se prellena (Kevin 20/12): el técnico la toca
    * y la pone a mano, declarando si la medida es de ayer, antier...
    * Solo se limita el selector a días antes de hoy. */
@@ -446,15 +446,15 @@ function cgValorInput(id) {
 }
 
 /* Faltan medidas del día anterior: avisar cuáles y llevar directo a
- * colocarlas con la opción «¿Colocar medidas anteriores?». */
+ * colocarlas con la opción «Necesito capturar también ayer». */
 async function cgAvisarFaltanAyer(faltanAyer, conAyer) {
   const colocar = await cgDialogo({
     titulo: 'Faltan los datos del día anterior',
     cuerpo: `<p>Para calcular el consumo necesito la medida anterior de:</p>
       <ul>${faltanAyer.map((f) => `<li><strong>${esc(f.label)}</strong></li>`).join('')}</ul>
       <p>${conAyer
-        ? 'La opción <strong>«¿Colocar medidas anteriores?»</strong> ya está encendida: solo escribe las medidas que faltan en los campos de medida anterior y su fecha.'
-        : 'No hay medida anterior guardada. Colócala con la opción <strong>«¿Colocar medidas anteriores?»</strong> de arriba (la del lunes, cuando el domingo no se va al ingenio).'}</p>
+        ? 'La opción <strong>«Necesito capturar también ayer»</strong> ya está encendida: solo escribe las medidas que faltan en los campos de medida anterior y su fecha.'
+        : 'No hay medida anterior guardada. Colócala con la opción <strong>«Necesito capturar también ayer»</strong> de arriba (la del lunes, cuando el domingo no se va al ingenio).'}</p>
       <p>Sin esos datos no se calcula nada, no se inventa.</p>`,
     botones: [
       { texto: 'Colocar medidas anteriores', valor: true },

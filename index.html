@@ -38,7 +38,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=85">
+<link rel="stylesheet" href="styles.css?v=86">
 </head>
 <body>
 <header class="topbar">
@@ -82,7 +82,7 @@
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <a id="descargar-apk-btn" class="btn btn-yellow" href="LAAPSA-Tecnico.apk" download style="width:100%;text-decoration:none">Descargar APK (Android)</a>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-23 · v85</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-23 · v86</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -387,6 +387,12 @@
         </div>
         <p class="muted">Escribe las medidas tal como las ves, sin hacer cuentas. La app saca el consumo en kg (el BR25000, en litros).</p>
         <label for="cg-ingenio">Ingenio</label><select id="cg-ingenio" required></select>
+        <label class="cg-switch" for="cg-con-ayer">
+          <input id="cg-con-ayer" type="checkbox">
+          <span><strong>Necesito capturar también ayer</strong><br>
+          <span class="muted small">Sin palomear, solo capturas hoy y se calcula contra la medida guardada de ayer. Palomea solo si necesitas capturar también ayer.</span></span>
+        </label>
+        <details><summary class="muted">Extras (lubricantes, fechas, horas, paro)</summary>
         <div class="grid2">
           <div id="cg-lub-chumaceras-wrap"><label for="cg-lub-chumaceras">Lubricante chumaceras</label>
             <select id="cg-lub-chumaceras"><option value="46K">46K</option><option value="Viscopren">Viscopren NTX</option><option value="BR25000">BR25000</option></select></div>
@@ -396,11 +402,8 @@
             <select id="cg-lub-transmisiones"><option value="46K">46K</option><option value="Viscopren">Viscopren NTX</option><option value="BR25000">BR25000</option></select></div>
         </div>
         <p class="muted small">El lubricante de cada aplicación se pone solo según el ingenio. Cámbialo solo si hoy usan otro.</p>
-        <label class="cg-switch" for="cg-con-ayer">
-          <input id="cg-con-ayer" type="checkbox">
-          <span><strong>¿Colocar medidas anteriores?</strong><br>
-          <span class="muted small">Actívalo si tu última visita fue hace días (ej. el lunes, con la medida del sábado, o si fuiste hace tres días): pones la fecha de esa medida y la de hoy, y la app saca el consumo total y el promedio por día. Si no lo activas, se calcula contra la última medida guardada.</span></span>
-        </label>
+        </details>
+        <details><summary class="muted">Fechas, horas y paro (opcional)</summary>
         <div class="grid2">
           <div id="cg-fecha-anterior-wrap" class="hidden">
             <label for="cg-fecha-anterior">Fecha de la medida anterior</label>
@@ -420,6 +423,7 @@
         <label for="cg-horas-paro">Horas de paro con los sistemas apagados (opcional)</label>
         <input id="cg-horas-paro" type="number" step="any" min="0" inputmode="decimal" placeholder="Si no sabes, déjalo vacío">
         <p class="muted small">Todo esto es opcional. Si sabes que pararon la molienda y apagaron los sistemas, pon cuántas horas; si no, déjalo vacío y calcula como siempre. Con las horas de las medidas la app sabe si el periodo fue de 24 horas, menos o más, y saca el consumo medido y el extrapolado a 24 horas por sistema.</p>
+        </details>
         <div id="cg-pref-resumen" class="notice info">Cargando tu forma de medir…</div>
 
         <div id="cg-fila-trasvase" class="cg-fila">
@@ -485,7 +489,7 @@
           </div>
         </div>
         <div id="cg-resultado" style="margin-top:12px"></div>
-        <button id="cg-calcular" class="btn btn-primary" type="button" style="width:100%;padding:16px;font-size:18px;margin-top:12px">Calcular consumos del día</button>
+        <button id="cg-calcular" class="btn btn-primary" type="button" style="width:100%;padding:16px;font-size:18px;margin-top:12px">Guardar consumo del día</button>
       </div>
       <div class="card"><h2>Últimas lecturas de consumo</h2><div id="cg-historial">—</div></div>
     </section>
@@ -564,6 +568,7 @@
             <button id="compendio-next" class="btn btn-ghost" type="button">Semana siguiente</button>
           </div>
         </div>
+        <label class="cg-switch" for="compendio-solo-rojos"><input id="compendio-solo-rojos" type="checkbox"><span><strong>Solo rojos</strong></span></label>
         <p id="compendio-semana-nota" class="muted small"></p>
       </div>
       <div id="compendio-lunes"></div><div id="compendio-out">—</div>
@@ -597,16 +602,16 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=85"></script>
-<script src="app.js?v=85"></script>
-<script src="usuarios.js?v=85"></script>
-<script src="permisos.js?v=85"></script>
-<script src="modulos.js?v=85"></script>
-<script src="preregistro.js?v=85"></script>
-<script src="zafra-anterior.js?v=85"></script>
-<script src="reportes.js?v=85"></script>
-<script src="compendio.js?v=85"></script>
-<script src="mejoras.js?v=85"></script>
+<script src="config.js?v=86"></script>
+<script src="app.js?v=86"></script>
+<script src="usuarios.js?v=86"></script>
+<script src="permisos.js?v=86"></script>
+<script src="modulos.js?v=86"></script>
+<script src="preregistro.js?v=86"></script>
+<script src="zafra-anterior.js?v=86"></script>
+<script src="reportes.js?v=86"></script>
+<script src="compendio.js?v=86"></script>
+<script src="mejoras.js?v=86"></script>
 <script>
   /* Auto-actualización (Kevin 20/12: se quedó en v48): al abrir y al
    * volver de segundo plano se revisa, sin caché, si el index.html

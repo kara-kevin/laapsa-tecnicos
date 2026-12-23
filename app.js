@@ -1465,6 +1465,27 @@ async function loadHistorial() {
     }
   }
   let rows = filtrarPorIngenio([...porUuid.values()], (c) => c.ingenio, (c) => c.ingenio_id);
+  /* Entrada/salida y hallazgos del día (v86, lista simple). */
+  const chkPorDia = {}, hallPorDia = {};
+  if (!testMode && currentUser && navigator.onLine) {
+    try {
+      const [chk, an] = await Promise.all([
+        sb.from('checkins').select('type,ingenio_id,recorded_at,note').order('recorded_at', { ascending: false }).limit(1000),
+        sb.from('anomalies').select('ingenio_id,anomaly_date,title').order('anomaly_date', { ascending: false }).limit(1000)]);
+      (chk.data || []).forEach((c) => {
+        const f = typeof fechaMXde === 'function' ? fechaMXde(c.recorded_at) : String(c.recorded_at || '').slice(0, 10);
+        const k = `${f}|${ingenioNombrePorId(c.ingenio_id)}`;
+        chkPorDia[k] = chkPorDia[k] || {};
+        const hora = new Date(c.recorded_at).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit' });
+        if (c.type === 'entrada' && !chkPorDia[k].entrada) chkPorDia[k].entrada = hora;
+        if (c.type === 'salida' && !chkPorDia[k].salida) chkPorDia[k].salida = hora;
+      });
+      (an.data || []).forEach((a) => {
+        const k = `${a.anomaly_date}|${ingenioNombrePorId(a.ingenio_id)}`;
+        hallPorDia[k] = (hallPorDia[k] || 0) + 1;
+      });
+    } catch (e) { /* historial sigue sin checador/hallazgos */ }
+  }
   if (filtroFecha) rows = rows.filter((c) => c.capture_date === filtroFecha);
   if (filtroIngenio) rows = rows.filter((c) => c.ingenio === filtroIngenio ||
     (c.ingenio_id && ingenioIdByKey(filtroIngenio) === c.ingenio_id));
@@ -1473,7 +1494,7 @@ async function loadHistorial() {
   const estadoTxt = { sincronizado: '✅ Sincronizado', pendiente: '⏳ Pendiente de subir', local: '📱 En este teléfono' };
   historialRowsActuales = rows;
   list.innerHTML = (avisoRemoto ? `<p class="notice warn">${esc(avisoRemoto)}</p>` : '') + (rows.length
-    ? rows.map((c, idx) => `<div class="list-item hist-item"><button class="hist-main" type="button" data-hist-idx="${idx}" aria-label="Abrir formato FOR-021 del ${esc(c.capture_date)} en ${esc(c.ingenio || '')}"><strong>${esc(c.capture_date)}</strong> · ${esc(c.ingenio || 'Ingenio —')} · ${esc(c.technician_name || '')} · Consumo día: ${c.consumption_day_kg === null || c.consumption_day_kg === undefined ? '—' : fmtKgVisible(c.consumption_day_kg, lubricanteDeAplicacion(c.ingenio || '', 'chumaceras'))} · ${estadoTxt[c.estado] || esc(c.estado || '')}<span class="hist-abrir">Abrir formato FOR-021 ›</span>${c.error ? `<br><span class="muted small">Error al subir: ${esc(c.error)}</span>` : ''}</button><button class="btn btn-yellow hist-descargar" type="button" data-hist-descargar="${idx}">Descargar registro</button></div>`).join('')
+    ? rows.map((c, idx) => `<div class="list-item hist-item"><button class="hist-main" type="button" data-hist-idx="${idx}" aria-label="Abrir formato FOR-021 del ${esc(c.capture_date)} en ${esc(c.ingenio || '')}"><strong>${esc(c.capture_date)}</strong> · ${esc(c.ingenio || 'Ingenio —')} · ${esc(c.technician_name || '')} · Consumo día: ${c.consumption_day_kg === null || c.consumption_day_kg === undefined ? '—' : fmtKgVisible(c.consumption_day_kg, lubricanteDeAplicacion(c.ingenio || '', 'chumaceras'))} · Entrada: ${(chkPorDia[`${c.capture_date}|${c.ingenio}`] || {}).entrada || '—'} · Salida: ${(chkPorDia[`${c.capture_date}|${c.ingenio}`] || {}).salida || '—'} · Hallazgos: ${hallPorDia[`${c.capture_date}|${c.ingenio}`] || 0} · ${estadoTxt[c.estado] || esc(c.estado || '')}<span class="hist-abrir">Abrir formato FOR-021 ›</span>${c.error ? `<br><span class="muted small">Error al subir: ${esc(c.error)}</span>` : ''}</button><button class="btn btn-yellow hist-descargar" type="button" data-hist-descargar="${idx}">Descargar registro</button></div>`).join('')
     : 'Sin registros para ese filtro. Al guardar un Registro del día aparece aquí de inmediato.');
   list.querySelectorAll('[data-hist-idx]').forEach((btn) => btn.addEventListener('click', () => {
     const registro = historialRowsActuales[Number(btn.dataset.histIdx)];
@@ -3067,10 +3088,12 @@ async function loadReportesFisicos() {
 async function rfPintar() {
   const el = $('rf-lista'); if (!el) return;
   const q = (($('rf-buscar') || {}).value || '').trim().toLowerCase();
-  const rows = rfCache.filter((r) => !q || `${r.ingenio} ${r.tecnico} ${r.fecha}`.toLowerCase().includes(q));
+  const pendiente = (r) => !(r.estado === 'revisada' || r.estado === 'guardada');
+  const rows = rfCache.filter((r) => !q || `${r.ingenio} ${r.tecnico} ${r.fecha}`.toLowerCase().includes(q))
+    .sort((a, b) => (pendiente(b) - pendiente(a)) || String(b.fecha).localeCompare(String(a.fecha)));
   if (!rows.length) { el.textContent = 'Aún no hay reportes físicos guardados.'; return; }
   el.innerHTML = `<p class="muted">Total: <strong>${rows.length}</strong> reporte(s) físico(s)</p>` + rows.map((r, i) => `
-    <div class="list-item">
+    <div class="list-item" style="${pendiente(r) ? 'background:#fff3cd;border:1px solid #d9a441;border-radius:8px;padding:8px' : ''}">
       <strong>${esc(r.fecha)}</strong> · ${esc(r.ingenio)} · ${esc(r.tecnico || '')}
       <span class="badge ${r.estado === 'revisada' || r.estado === 'guardada' ? 'ok' : 'warn'}">${esc(r.estado)}</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
@@ -3087,7 +3110,7 @@ async function rfPintar() {
       try {
         const { data, error } = await sb.storage.from('report-photos').createSignedUrl(path, 3600);
         if (error || !data) throw error || new Error('sin enlace');
-        span.innerHTML = `<a href="${data.signedUrl}" target="_blank" rel="noopener"><img class="photo-preview" style="max-height:180px" alt="Reporte físico ${suf === 'p1' ? 'página 1' : 'página 2'}" src="${data.signedUrl}"></a><div>${suf === 'p1' ? 'Página 1' : 'Página 2'}</div>`;
+        span.innerHTML = `<a href="${data.signedUrl}" target="_blank" rel="noopener"><img class="photo-preview" style="max-height:110px;max-width:46%;object-fit:cover;cursor:zoom-in" title="Tocar para abrir grande" alt="Reporte físico ${suf === 'p1' ? 'página 1' : 'página 2'}" src="${data.signedUrl}"></a><div>${suf === 'p1' ? 'Página 1' : 'Página 2'}</div>`;
       } catch (e) { span.textContent = (suf === 'p1' ? 'Página 1' : 'Página 2') + ' no disponible'; }
     }
   }

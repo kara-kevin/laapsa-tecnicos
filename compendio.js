@@ -557,6 +557,7 @@ async function loadCompendio() {
       const unidadDe = (lubricante) => lubricante === 'BR25000' ? 'litros' : 'kg';
       const fmtAp = (v, lubricante) => v === null || v === undefined
         ? '—' : `${fmt1(enUnidad(v, lubricante))} ${unidadDe(lubricante)}`;
+      let minAlcanza = null;
       const filasAlcanza = aplicaciones.map((ap) => {
         const prom = promedio7[ap.clave];
         const tambos = inv ? inv[ap.lubricante === 'Viscopren' ? 'NTX' : ap.lubricante] : null;
@@ -576,6 +577,7 @@ async function loadCompendio() {
           ? null : (kgAlmacen || 0) + (kgSistemas || 0);
         const diasAlcanza = (kgStock !== null && prom && prom.kgDia > 0)
           ? kgStock / prom.kgDia : null;
+        if (diasAlcanza !== null) minAlcanza = minAlcanza === null ? diasAlcanza : Math.min(minAlcanza, diasAlcanza);
         const color = diasAlcanza === null ? 'gris'
           : diasAlcanza < 7 ? 'rojo' : diasAlcanza <= 14 ? 'amarillo' : 'verde';
         const detalle = diasAlcanza === null
@@ -590,9 +592,26 @@ async function loadCompendio() {
        * ingenio es BR25000; si mezcla lubricantes va en kg. */
       const todoBR = aplicaciones.length > 0 && aplicaciones.every((ap) => ap.lubricante === 'BR25000');
       const fmtBalance = (v) => todoBR ? fmtAp(v, 'BR25000') : fmt(v);
-      return `<div class="card">
-        <h3 style="margin-top:0"><span class="estado-circulo ${semaforo}"></span> ${esc(nombre)}</h3>
-        <p class="muted small">Semana ${domingo} al ${sabado}${primera ? ` · primera captura en la app: ${primera} (${diasFecha} días a la fecha)` : ' · sin capturas en la app'}${prog ? (semanaNum && semanaNum >= 1 ? ` · semana ${semanaNum} del ingenio · programa de la semana: chumaceras ${prog.chumaceras ? fmtAp(progSemCh, lubsIng.chumaceras) : 'no lubrica LAAPSA'}, coronas ${fmtAp(progSemCor, lubsIng.coronas)}` : ' · semana de programa sin determinar (sin capturas)') : ' · sin programa en el Excel'}</p>
+      const pctDif = (dif !== null && progTotal > 0) ? dif / progTotal * 100 : null;
+      const linea = (etiqueta, real, progV, lub) => {
+        const d = (real === null || progV === null || progV === undefined) ? null : real - progV;
+        const pc = (d === null || !progV) ? null : d / progV * 100;
+        return `<div>${etiqueta}: <strong>${real === null ? 'sin reporte' : fmtAp(real, lub)}</strong> / programa ${prog ? fmtAp(progV, lub) : 'sin programa'} · diferencia ${d === null ? '—' : (d > 0 ? '+' : '') + fmtAp(d, lub)}${pc === null ? '' : ` (${pc > 0 ? '+' : ''}${fmt1(pc)}%)`}</div>`;
+      };
+      const estado = !mios.length ? 'sin-datos' : semaforo;
+      const excepciones = [];
+      if (minAlcanza !== null && minAlcanza < 7) excepciones.push(`stock alcanza ${fmt1(minAlcanza)} días`);
+      if (semaforo === 'rojo') excepciones.push(`consumo sobre programa ${difTxt}`);
+      if (mios.length && !semana.length) excepciones.push('sin reporte esta semana');
+      if (!mios.length) excepciones.push('sin datos en la app');
+      const html = `<div class="card">
+        <details>
+        <summary style="cursor:pointer"><span class="estado-circulo ${semaforo}"></span> <strong>${esc(nombre)}</strong> · semana ${semanaNum && semanaNum >= 1 ? semanaNum : '—'}
+          ${linea('Chumaceras semana', realSemCh, progSemCh, lubsIng.chumaceras)}
+          ${linea('Coronas semana', realSemCor, progSemCor, lubsIng.coronas)}
+          <div>Diferencia a la fecha: <strong>${esc(difTxt)}</strong> · Alcanza: <strong>${minAlcanza === null ? '—' : fmt1(minAlcanza) + ' días'}</strong></div>
+        </summary>
+        <p class="muted small">Semana ${domingo} al ${sabado}${primera ? ` · primera captura: ${primera}` : ' · sin capturas'}${prog ? '' : ' · sin programa en el Excel'}</p>
         <table class="tabla-consumos tabla-compendio"><thead><tr><th></th><th>Programa</th><th>Real</th></tr></thead><tbody>
         ${fila('Consumo chumaceras semana', progSemCh, realSemCh, lubsIng.chumaceras)}
         ${fila('Consumo chumaceras a la fecha', progFechaCh, realFechaCh, lubsIng.chumaceras)}
@@ -610,12 +629,20 @@ async function loadCompendio() {
         <tr><td>Balance a la fecha (masas)</td><td colspan="2"><strong>${balanceFecha === null ? '<span class="muted">faltan cortes</span>' : fmtBalance(balanceFecha)}</strong></td></tr>
         <tr><td>Existencia BR25000</td><td colspan="2"><strong>${inv && inv.BR25000 !== null ? inv.BR25000 + ' tambos (' + fmt1(inv.BR25000 * 200) + ' litros)' : '—'}</strong>${invFecha ? ` <span class="muted small">(inventario del ${invFecha})</span>` : ''}</td></tr>
         ${filasAlcanza}
-        </tbody></table></div>`;
-    }).join('');
+        </tbody></table>
+        </details></div>`;
+      return { nombre, estado, semaforo, excepciones, html };
+    });
     const lunesEl = document.getElementById('compendio-lunes');
     if (lunesEl) lunesEl.innerHTML = new Date(todayMX() + 'T12:00:00').getDay() === 1
       ? '<div class="notice warn"><strong>Semáforo lunes:</strong> falta el conteo de inicio de turno por ingenio antes de mover tambores (tambos almacén por lubricante, entradas de la semana y medidas en sistema). Sin ese conteo el balance de masas queda con cortes anteriores.</div>' : '';
-    el.innerHTML = tarjetas;
+    const orden = { rojo: 0, amarillo: 1, verde: 2, gris: 3, 'sin-datos': 4 };
+    const soloRojos = document.getElementById('compendio-solo-rojos');
+    const ordenadas = [...tarjetas].sort((a, b) => (orden[a.estado] ?? 3) - (orden[b.estado] ?? 3));
+    const exc = ordenadas.filter((t) => t.excepciones.length);
+    const excHtml = exc.length ? `<div class="card"><h3 style="margin-top:0">⚠ Excepciones</h3>${exc.map((t) => `<div class="list-item"><span class="estado-circulo ${t.semaforo}"></span> <strong>${esc(t.nombre)}</strong>: ${esc(t.excepciones.join(' · '))}</div>`).join('')}</div>` : '';
+    const visibles = (soloRojos && soloRojos.checked) ? ordenadas.filter((t) => t.estado === 'rojo') : ordenadas;
+    el.innerHTML = excHtml + (visibles.length ? visibles.map((t) => t.html).join('') : '<p class="muted">Sin ingenios en rojo esta semana.</p>');
   } catch (e) {
     el.innerHTML = `<p class="muted small">No se pudo cargar el compendio (${esc(e.message || e)}).</p>`;
   }
@@ -629,6 +656,7 @@ document.addEventListener('DOMContentLoaded', () => {
     el.dataset.tocada = '1'; el.value = compSumDias(compDomingo(el.value || todayMX()), n);
     loadCompendio();
   };
+  const sr = $('compendio-solo-rojos'); if (sr) sr.addEventListener('change', loadCompendio);
   if (prev) prev.addEventListener('click', () => mover(-7));
   if (next) next.addEventListener('click', () => mover(7));
 });
