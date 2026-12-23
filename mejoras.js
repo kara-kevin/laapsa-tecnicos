@@ -40,8 +40,8 @@ async function pintarMiDia(){
   ['Hallazgos si hubo (Anomalías)',e.hallazgo,'anomalias'],
   ['Salida en Checador',e.salida||e.noFui,'checador']];
  el.innerHTML=(e.noFui?'<p class="notice info">Hoy quedó marcado: no fui / no se pudo entrar.</p>':'')+
-  pasos.map((p,i)=>`<div class="list-item"><span>${p[1]?'✅':'⬜'} <strong>${i+1}. ${p[0]}</strong></span>
-   <button class="btn ${p[1]?'btn-ghost':'btn-yellow'}" type="button" data-mi-dia="${p[2]}" style="float:right;padding:6px 12px">${p[1]?'Ver':'Hacer'}</button></div>`).join('')+
+  pasos.map((p,i)=>`<div class="list-item" style="display:flex;align-items:center;gap:10px"><span style="flex:1 1 auto;min-width:0">${p[1]?'✅':'⬜'} <strong>${i+1}. ${p[0]}</strong></span>
+   <button class="btn ${p[1]?'btn-ghost':'btn-yellow'}" type="button" data-mi-dia="${p[2]}" style="flex:0 0 auto;padding:6px 12px">${p[1]?'Ver':'Hacer'}</button></div>`).join('')+
   '<p class="muted small">Sigue el orden. Antes de salir, todo debe estar en ✅ (hallazgos solo si hubo).</p>';
  el.querySelectorAll('[data-mi-dia]').forEach(b=>b.onclick=()=>showView(b.dataset.miDia));
  pintarLunes($id('mi-dia-lunes'));
