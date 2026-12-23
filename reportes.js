@@ -713,7 +713,15 @@ async function repGenerar023(plantilla, datos) {
         const col = REP_COL_TEMP[clave];
         if (col && v !== null) poner(r, col, v);
       });
-      poner(r, 'N', { formula: `IF(COUNT(D${r}:K${r})=0,"",AVERAGE(D${r}:K${r}))` });
+      /* Promedio escrito como número (no fórmula): solo chumaceras
+       * D:K, sin Donelly L:M. Con fórmula que devuelve "" Excel lo
+       * pinta rosa por formato condicional (texto > 70). */
+      const tempsProm = Object.entries(ultimas)
+        .filter(([clave, v]) => !clave.startsWith('Donelly|') && v !== null)
+        .map(([, v]) => v);
+      if (tempsProm.length) {
+        poner(r, 'N', Math.round((tempsProm.reduce((a, v) => a + v, 0) / tempsProm.length) * 10) / 10);
+      }
     }
   });
   const filaMax = 2 + dias.length * altoBloque023 - 1;
