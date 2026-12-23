@@ -549,13 +549,14 @@ const REP_COL_TEMP = {
 /* Merges y formato condicional (>60/>70) para todos los bloques
  * del FOR-023 acumulativo: se replican los del primer bloque
  * (filas 2-8) en cada día. */
-function repExtenderMergesYCF023(xml, nDias) {
+function repExtenderMergesYCF023(xml, nDias, molinos) {
+  const altoBloque = molinos + 1; // filas de molinos + separador
   const merges = [];
   for (let i = 0; i < nDias; i++) {
-    const b = 2 + i * 8;
-    ['A','B','U','V','W','X','Y','Z'].forEach((c) => merges.push(`${c}${b}:${c}${b + 6}`));
-    ['R','S','T'].forEach((c) => merges.push(`${c}${b}:${c}${b + 5}`));
-    merges.push(`AA${b}:AI${b + 6}`);
+    const b = 2 + i * altoBloque;
+    ['A','B','R','S','T','U','V','W','X','Y','Z']
+      .forEach((c) => merges.push(`${c}${b}:${c}${b + molinos - 1}`));
+    merges.push(`AA${b}:AI${b + molinos - 1}`);
   }
   let salida = xml.replace(/<mergeCells count="\d+">[\s\S]*?<\/mergeCells>/,
     `<mergeCells count="${merges.length}">` +
@@ -566,12 +567,12 @@ function repExtenderMergesYCF023(xml, nDias) {
   if (cfPlantilla) {
     let cfs = '';
     for (let i = 0; i < nDias; i++) {
-      const b = 2 + i * 8;
+      const b = 2 + i * altoBloque;
       // Prioridades únicas por regla en la hoja (repetirlas hace que
       // Excel repare sheet1.xml). Se conserva el orden de la
       // plantilla: >70 con número mayor que >60 en cada bloque.
       let regla = 0;
-      cfs += cfPlantilla.replace('sqref="D2:Q8"', `sqref="D${b}:Q${b + 6}"`)
+      cfs += cfPlantilla.replace('sqref="D2:Q8"', `sqref="D${b}:Q${b + molinos - 1}"`)
         .replace(/priority="\d+"/g, () => `priority="${i * 2 + (regla++ === 0 ? 2 : 1)}"`);
     }
     /* Orden del esquema de la hoja: mergeCells, phoneticPr,
@@ -642,20 +643,37 @@ async function repGenerar023(plantilla, datos) {
       dias.push(d.toISOString().slice(0, 10));
     }
   } else dias.push(...repDiasSemana(datos.semana));
-  /* Clonar bloques de la plantilla (8 filas/día) si faltan. */
-  const bloquesPlantilla = Math.max(1, Math.floor((Math.max(...filas.keys()) - 1) / 8));
-  for (let i = bloquesPlantilla; i < dias.length; i++) {
-    for (let k = 0; k < 8; k++) {
+  /* Cada día lleva exactamente las filas de molinos del ingenio
+   * (5, 6 o 7) más una fila separadora (Kevin 23/12/2026). La
+   * plantilla trae 7 molinos; se toman solo las filas que tocan. */
+  const molinos023 = Math.max(1, Math.min(7, Number(datos.molinos) || 7));
+  const altoBloque023 = molinos023 + 1;
+  const filas023 = new Map();
+  if (filas.get(1)) filas023.set(1, filas.get(1));
+  for (let i = 0; i < dias.length; i++) {
+    const baseBloque = 2 + i * altoBloque023;
+    for (let k = 0; k < molinos023; k++) {
       const origen = filas.get(2 + k);
-      if (origen) filas.set(2 + i * 8 + k, {
-        attrs: origen.attrs.replace(/\br="\d+"/, ` r="${2 + i * 8 + k}"`),
-        celdas: new Map([...origen.celdas].map(([col, celda]) => [col, { ...celda }])),
+      if (!origen) continue;
+      const celdas = new Map([...origen.celdas].map(([col, celda]) => [col, { ...celda }]));
+      /* Promedio sin fondo rosa/rojo de plantilla: mismo estilo que
+       * las temperaturas de la fila; el color lo pone el formato
+       * condicional >60 amarillo y >70 rojo. */
+      if (celdas.get('N') && celdas.get('D')) celdas.get('N').s = celdas.get('D').s;
+      filas023.set(baseBloque + k, {
+        attrs: origen.attrs.replace(/\br="\d+"/, ` r="${baseBloque + k}"`),
+        celdas,
       });
     }
+    const separador = filas.get(9);
+    if (separador) filas023.set(baseBloque + molinos023, {
+      attrs: separador.attrs.replace(/\br="\d+"/, ` r="${baseBloque + molinos023}"`),
+      celdas: new Map([...separador.celdas].map(([col, celda]) => [col, { ...celda }])),
+    });
   }
   const porDia = repUltimaPorDia(capsTodas);
   dias.forEach((dia, i) => {
-    const base = 2 + i * 8; // bloque de 8 filas por día, como la plantilla
+    const base = 2 + i * altoBloque023;
     const cap = porDia.get(dia);
     const tempsDia = tempsTodas.filter((t) => t.capture_date === dia);
     poner(base, 'A', repFechaSerial(dia));
@@ -683,9 +701,9 @@ async function repGenerar023(plantilla, datos) {
       const obs = repObservacionDeNota(notas);
       if (obs) poner(base, 'AA', repTextoUnidadVisible(obs, lubs023));
     }
-    for (let molino = 1; molino <= 7; molino++) {
+    for (let molino = 1; molino <= molinos023; molino++) {
       const r = base + molino - 1;
-      if (molino <= datos.molinos) poner(r, 'C', `Molino ${molino}`);
+      poner(r, 'C', `Molino ${molino}`);
       // Una temperatura por día: la última registrada de cada posición.
       const ultimas = {};
       tempsDia.filter((t) => Number(t.molino) === molino)
@@ -695,12 +713,12 @@ async function repGenerar023(plantilla, datos) {
         const col = REP_COL_TEMP[clave];
         if (col && v !== null) poner(r, col, v);
       });
-      poner(r, 'N', { formula: `AVERAGE(D${r}:M${r})` });
+      poner(r, 'N', { formula: `IF(COUNT(D${r}:K${r})=0,"",AVERAGE(D${r}:K${r}))` });
     }
   });
-  const filaMax = 2 + dias.length * 8 - 1;
-  let nueva1 = repReconstruirHoja(xml1, filas, valores, filaMax);
-  nueva1 = repExtenderMergesYCF023(nueva1, dias.length);
+  const filaMax = 2 + dias.length * altoBloque023 - 1;
+  let nueva1 = repReconstruirHoja(xml1, filas023, valores, filaMax);
+  nueva1 = repExtenderMergesYCF023(nueva1, dias.length, molinos023);
   archivos.set('xl/worksheets/sheet1.xml', enc.encode(nueva1));
 
   /* Hoja «Consumos y rendimiento»: mismo formato; renglón de la semana
