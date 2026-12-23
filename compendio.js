@@ -201,10 +201,16 @@ function compParseKg(c) {
   };
 }
 function compParseInventario(notes) {
-  const inv = /inventario tambos 46K\s*([^,;]+),\s*NTX\s*([^,;]+),\s*25000\s*([^;]+)/i.exec(notes || '');
-  if (!inv) return null;
-  const n = (s) => { const v = parseFloat(String(s).replace(',', '.')); return isNaN(v) ? null : v; };
-  const r = { '46K': n(inv[1]), NTX: n(inv[2]), BR25000: n(inv[3]) };
+  /* Formato puede omitir lubricantes (ej. Tala: «inventario tambos
+   * 46K 17, NTX 10» sin 25000); antes eso dejaba stock null y el
+   * Alcanza contaba solo sistemas (2.3 días Tala, Kevin 23/12). */
+  const t = notes || '';
+  if (!/inventario tambos/i.test(t)) return null;
+  const n = (re) => { const m = re.exec(t); if (!m) return null;
+    const v = parseFloat(String(m[1]).replace(',', '.')); return isNaN(v) ? null : v; };
+  const r = { '46K': n(/46K\s*([0-9]+(?:[.,][0-9]+)?)/i),
+    NTX: n(/NTX\s*([0-9]+(?:[.,][0-9]+)?)/i),
+    BR25000: n(/(?:BR\s*)?25000\s*([0-9]+(?:[.,][0-9]+)?)/i) };
   return (r['46K'] === null && r.NTX === null && r.BR25000 === null) ? null : r;
 }
 
@@ -558,34 +564,47 @@ async function loadCompendio() {
       const fmtAp = (v, lubricante) => v === null || v === undefined
         ? '—' : `${fmt1(enUnidad(v, lubricante))} ${unidadDe(lubricante)}`;
       let minAlcanza = null;
-      const filasAlcanza = aplicaciones.map((ap) => {
+      /* Existencia/consumo/alcanza por lubricante (Kevin 23/12/2026):
+       * lubricante distinto por aplicación = línea por aplicación;
+       * mismo lubricante en ambas = gasto diario total y días que da.
+       * Tala: almacén compartido entre tándems, se reparte por
+       * programa (A 60% / B 40%) y se etiqueta como asignado. */
+      const esTala = base === 'tala tandem a' || base === 'tala tandem b';
+      const parteTala = base === 'tala tandem a' ? 35 / 58.3 : 23.3 / 58.3;
+      const datosAp = aplicaciones.map((ap) => {
         const prom = promedio7[ap.clave];
         const tambos = inv ? inv[ap.lubricante === 'Viscopren' ? 'NTX' : ap.lubricante] : null;
         const kgAlmacenTotal = (tambos === null || tambos === undefined)
           ? null : tambos * COMP_KG_TAMBO[ap.lubricante];
-        const compartido = porLubricante[ap.lubricante].length > 1;
-        let kgAlmacen = kgAlmacenTotal;
-        if (compartido && kgAlmacenTotal !== null) {
-          const sumaProm = porLubricante[ap.lubricante]
-            .reduce((a, otra) => a + (promedio7[otra.clave]?.kgDia || 0), 0);
-          kgAlmacen = sumaProm > 0 && prom
-            ? kgAlmacenTotal * (prom.kgDia / sumaProm)
-            : kgAlmacenTotal / porLubricante[ap.lubricante].length;
-        }
+        const kgAlmacen = kgAlmacenTotal === null ? null
+          : esTala ? kgAlmacenTotal * parteTala : kgAlmacenTotal;
         const kgSistemas = sisUltimo ? sisUltimo[ap.clave] : null;
-        const kgStock = (kgAlmacen === null && kgSistemas === null)
-          ? null : (kgAlmacen || 0) + (kgSistemas || 0);
-        const diasAlcanza = (kgStock !== null && prom && prom.kgDia > 0)
-          ? kgStock / prom.kgDia : null;
-        if (diasAlcanza !== null) minAlcanza = minAlcanza === null ? diasAlcanza : Math.min(minAlcanza, diasAlcanza);
-        const color = diasAlcanza === null ? 'gris'
-          : diasAlcanza < 7 ? 'rojo' : diasAlcanza <= 14 ? 'amarillo' : 'verde';
-        const detalle = diasAlcanza === null
-          ? (kgStock === null ? 'stock sin registrar' : 'sin consumo en los últimos 7 días')
-          : `promedio ${fmt1(enUnidad(prom.kgDia, ap.lubricante))} ${unidadDe(ap.lubricante)}/día (${prom.dias} día${prom.dias === 1 ? '' : 's'} de registro) · stock ${fmtAp(kgStock, ap.lubricante)}` +
-            (kgSistemas !== null ? ` · sistemas ${fmtAp(kgSistemas, ap.lubricante)}` : '') +
-            (kgAlmacenTotal !== null ? ` · almacén ${tambos} tambo(s)${compartido ? ' (compartido)' : ''}` : '');
-        return `<tr><td>Alcanza ${esc(NOMBRE_LUB[ap.lubricante] || ap.lubricante)} · ${ap.nombre}</td><td colspan="2">${diasAlcanza === null ? '—' : `<span class="estado-circulo ${color}"></span> <strong>${fmt1(diasAlcanza)} días</strong>`} <span class="muted small">(${esc(detalle)})</span></td></tr>`;
+        return { ap, prom, tambos, kgAlmacenTotal, kgAlmacen, kgSistemas };
+      });
+      const lineasAlcanza = [];
+      const filasAlcanza = Object.entries(porLubricante).map(([lub, apps]) => {
+        const ds = datosAp.filter((d) => d.ap.lubricante === lub);
+        const tambos = ds[0] ? ds[0].tambos : null;
+        const kgAlmacen = ds[0] ? ds[0].kgAlmacen : null;
+        const kgSistemas = ds.reduce((a, d) => a + (d.kgSistemas || 0), 0);
+        const haySistemas = ds.some((d) => d.kgSistemas !== null);
+        const kgStock = (kgAlmacen === null && !haySistemas) ? null : (kgAlmacen || 0) + kgSistemas;
+        const promTotal = ds.reduce((a, d) => a + (d.prom?.kgDia || 0), 0);
+        const dias = (kgStock !== null && promTotal > 0) ? kgStock / promTotal : null;
+        if (dias !== null) minAlcanza = minAlcanza === null ? dias : Math.min(minAlcanza, dias);
+        const color = dias === null ? 'gris' : dias < 7 ? 'rojo' : dias <= 14 ? 'amarillo' : 'verde';
+        const nombreLub = NOMBRE_LUB[lub] || lub;
+        const existencia = tambos === null || tambos === undefined
+          ? `Existencia ${nombreLub}: sin registrar`
+          : `Existencia ${nombreLub}: ${tambos} tambos / ${fmtAp(ds[0].kgAlmacenTotal, lub)} en almacén` +
+            (esTala ? ` (compartido Tala A+B; asignado a este tándem ${fmtAp(kgAlmacen, lub)})` : '') +
+            (haySistemas ? ` + ${fmtAp(kgSistemas, lub)} en sistemas` : '');
+        const consumo = apps.length > 1
+          ? `${apps.map((a) => a.nombre).join(' + ')} consumen ${fmt1(enUnidad(promTotal, lub))} ${unidadDe(lub)}/día en total`
+          : `${apps[0].nombre} consume ${ds[0].prom ? fmt1(enUnidad(ds[0].prom.kgDia, lub)) : '—'} ${unidadDe(lub)}/día`;
+        const lineaTxt = `${existencia} · ${consumo} · alcanza ${dias === null ? '—' : fmt1(dias) + ' días'}`;
+        lineasAlcanza.push(`<div><span class="estado-circulo ${color}"></span> ${esc(lineaTxt)}</div>`);
+        return `<tr><td>Alcanza ${esc(nombreLub)}${apps.length > 1 ? '' : ' · ' + apps[0].nombre}</td><td colspan="2">${esc(lineaTxt)}</td></tr>`;
       }).join('');
       const fila = (label, p, r, lubricante) => `<tr><td>${label}</td><td>${prog ? fmtAp(p, lubricante) : '<span class="muted">sin programa</span>'}</td><td><strong>${r === null ? '<span class="muted">sin reporte</span>' : fmtAp(r, lubricante)}</strong></td></tr>`;
       /* Balance en litros solo si todo lo que lubrica LAAPSA en el
@@ -609,7 +628,7 @@ async function loadCompendio() {
         <summary style="cursor:pointer"><span class="estado-circulo ${semaforo}"></span> <strong>${esc(nombre)}</strong> · semana ${semanaNum && semanaNum >= 1 ? semanaNum : '—'}
           ${linea('Chumaceras semana', realSemCh, progSemCh, lubsIng.chumaceras)}
           ${linea('Coronas semana', realSemCor, progSemCor, lubsIng.coronas)}
-          <div>Diferencia a la fecha: <strong>${esc(difTxt)}</strong> · Alcanza: <strong>${minAlcanza === null ? '—' : fmt1(minAlcanza) + ' días'}</strong></div>
+          <div>Diferencia a la fecha: <strong>${esc(difTxt)}</strong></div>${lineasAlcanza.join('')}
         </summary>
         <p class="muted small">Semana ${domingo} al ${sabado}${primera ? ` · primera captura: ${primera}` : ' · sin capturas'}${prog ? '' : ' · sin programa en el Excel'}</p>
         <table class="tabla-consumos tabla-compendio"><thead><tr><th></th><th>Programa</th><th>Real</th></tr></thead><tbody>
