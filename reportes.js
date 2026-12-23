@@ -1324,9 +1324,9 @@ async function repGenerar025(plantilla, datos) {
     [/^46k: en tambo de coronas:/i, lineaExistSistemas],
     [/^Chumaceras: Tiempo de lubricación:/, lineaParam('chumaceras', 'Chumaceras')],
     [/^Coronas: Tiempo de lubricación:/, lineaParam('coronas', 'Coronas')],
-    [/^Se consideran los parámetros/, (paramResumen.chumaceras || paramResumen.coronas)
-      ? 'Parámetros de lubricación tomados del reporte diario del ingenio (hoja 1, arriba a la derecha).'
-      : 'Sin parámetro registrado en el reporte diario del ingenio; no se consideran parámetros de otro ingenio.'],
+    /* Kevin (22/12/2026): sin nota explicativa bajo las gráficas
+     * en el reporte general. El párrafo de la plantilla se vacía. */
+    [/^Se consideran los parámetros/, ''],
     [/^Consumo en pruebas/, ''],
     [/^Consumo pruebas/, ''],
     [/^- Archivo de temperaturas/, '- Archivo de temperaturas con comentarios diarios se anexa en tabla de excel (FOR-023 de la semana).'],
