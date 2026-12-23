@@ -997,6 +997,82 @@ function repAnclaFoto024(col, base, id, nombre, rId, bytes) {
     + `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`
     + `<xdr:clientData/></xdr:twoCellAnchor>`;
 }
+
+/* Delineado FOR-024 aprobado por Kevin 23/12/2026: mismo formato,
+ * contorno azul marino por columna/bloque, filas alternadas de la
+ * plantilla, estatus rojo/verde en A y «Abierto» en G si no cierra. */
+function repDelineado024(archivos, filas, bloques, hallazgos) {
+  const dec = new TextDecoder(); const enc = new TextEncoder();
+  let styles = dec.decode(archivos.get('xl/styles.xml'));
+  const bordersMatch = /<borders count="(\d+)">([\s\S]*?)<\/borders>/.exec(styles);
+  const fontsMatch = /<fonts count="(\d+)"[^>]*>([\s\S]*?)<\/fonts>/.exec(styles);
+  const xfsMatch = /<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/.exec(styles);
+  if (!bordersMatch || !fontsMatch || !xfsMatch) return;
+  let nBorders = Number(bordersMatch[1]); let nFonts = Number(fontsMatch[1]);
+  const xfs = [...xfsMatch[2].matchAll(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g)].map((m) => m[0]);
+  const bordeCache = new Map(); const nuevosBordes = [];
+  const lado = (nombre, tipo) => tipo
+    ? `<${nombre} style="${tipo}"><color rgb="FF${tipo === 'medium' ? '1F4E78' : 'B4C6D8'}"/></${nombre}>`
+    : `<${nombre}/>`;
+  const bordeId = (l, r, t, b) => {
+    const clave = [l, r, t, b].join('|');
+    if (!bordeCache.has(clave)) {
+      bordeCache.set(clave, nBorders++);
+      nuevosBordes.push(`<border>${lado('left', l)}${lado('right', r)}${lado('top', t)}${lado('bottom', b)}<diagonal/></border>`);
+    }
+    return bordeCache.get(clave);
+  };
+  const fuenteCache = new Map(); const nuevasFuentes = [];
+  const fuenteId = (color) => {
+    if (!fuenteCache.has(color)) {
+      fuenteCache.set(color, nFonts++);
+      nuevasFuentes.push(`<font><b/><sz val="11"/><color rgb="FF${color}"/><name val="Calibri"/></font>`);
+    }
+    return fuenteCache.get(color);
+  };
+  const xfCache = new Map(); const nuevosXfs = [];
+  const estilo = (sOriginal, bid, colorFuente) => {
+    const base = Number(sOriginal) || 0;
+    const clave = `${base}|${bid}|${colorFuente || ''}`;
+    if (!xfCache.has(clave)) {
+      let xf = xfs[base] || xfs[0];
+      xf = /borderId="\d+"/.test(xf) ? xf.replace(/borderId="\d+"/, `borderId="${bid}"`)
+        : xf.replace(/<xf\b/, `<xf borderId="${bid}"`);
+      xf = /applyBorder="[^"]*"/.test(xf) ? xf.replace(/applyBorder="[^"]*"/, 'applyBorder="1"')
+        : xf.replace(/<xf\b/, '<xf applyBorder="1"');
+      if (colorFuente) {
+        xf = /fontId="\d+"/.test(xf) ? xf.replace(/fontId="\d+"/, `fontId="${fuenteId(colorFuente)}"`)
+          : xf.replace(/<xf\b/, `<xf fontId="${fuenteId(colorFuente)}"`);
+        xf = /applyFont="[^"]*"/.test(xf) ? xf.replace(/applyFont="[^"]*"/, 'applyFont="1"')
+          : xf.replace(/<xf\b/, '<xf applyFont="1"');
+      }
+      xfCache.set(clave, xfs.length + nuevosXfs.length);
+      nuevosXfs.push(xf);
+    }
+    return String(xfCache.get(clave));
+  };
+  const aplicarFila = (r, esPrimera, esUltima, hallazgo) => {
+    const fila = filas.get(r); if (!fila) return;
+    ['A','B','C','D','E','F','G','H'].forEach((col) => {
+      if (!fila.celdas.has(col)) fila.celdas.set(col, { s: null, t: null, inner: '' });
+      const celda = fila.celdas.get(col);
+      const bid = bordeId('medium', 'medium', esPrimera ? 'medium' : 'thin', esUltima ? 'medium' : 'thin');
+      const color = col === 'G' && hallazgo ? (hallazgo.closure_date ? '388E3C' : 'C00000') : null;
+      celda.s = estilo(celda.s, bid, color);
+    });
+  };
+  aplicarFila(1, true, true, null);
+  for (let i = 0; i < bloques; i++) {
+    for (let k = 0; k < 3; k++) aplicarFila(2 + i * 3 + k, k === 0, k === 2, hallazgos[i]);
+  }
+  styles = styles.replace(/<borders count="\d+">([\s\S]*?)<\/borders>/,
+    `<borders count="${nBorders}">$1${nuevosBordes.join('')}</borders>`);
+  styles = styles.replace(/<fonts count="\d+"([^>]*)>([\s\S]*?)<\/fonts>/,
+    `<fonts count="${nFonts}"$1>$2${nuevasFuentes.join('')}</fonts>`);
+  styles = styles.replace(/<cellXfs count="\d+">([\s\S]*?)<\/cellXfs>/,
+    `<cellXfs count="${xfs.length + nuevosXfs.length}">$1${nuevosXfs.join('')}</cellXfs>`);
+  archivos.set('xl/styles.xml', enc.encode(styles));
+}
 async function repGenerar024(plantilla, datos) {
   const archivos = await repZipLeer(plantilla);
   const dec = new TextDecoder(); const enc = new TextEncoder();
@@ -1063,6 +1139,8 @@ async function repGenerar024(plantilla, datos) {
     if (a.responsible) poner(base, 'E', a.responsible);
     if (a.status === 'cerrada' && a.closure_date) {
       poner(base, 'G', repFechaSerial(String(a.closure_date).slice(0, 10)));
+    } else {
+      poner(base, 'G', 'Abierto');
     }
     /* D = evidencia fotográfica del hallazgo y H = del cierre:
      * las fotos se incrustan abajo como imágenes del dibujo. */
@@ -1082,6 +1160,7 @@ async function repGenerar024(plantilla, datos) {
       fila.celdas.get('A').s = estilos[k === 0 ? 0 : 1];
     }
   }
+  repDelineado024(archivos, filas, bloques, hallazgos);
   const filaMax = 1 + bloques * 3;
   let nueva = repReconstruirHoja(xml, filas, valores, filaMax);
   // Merges: un bloque B..H por hallazgo (3 filas), como la plantilla.
