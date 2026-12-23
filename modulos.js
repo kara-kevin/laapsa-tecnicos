@@ -866,6 +866,28 @@ async function cgCalcularYGuardar() {
    * semanas); sin primera captura, parámetro estable. */
   const semanaIngenio = typeof compSemanaDeIngenio === 'function'
     ? compSemanaDeIngenio(await cgPrimeraCaptura(ingenio), hoy) : null;
+  /* v84 validación medida imposible: negativo, mayor a un tambor
+   * por día o >3x parámetro pregunta antes de guardar. */
+  const imposibles = Object.entries(porSistema).filter(([k, s]) => {
+    const param = typeof compParametroKgDia === 'function'
+      ? compParametroKgDia(ingenio, k, semanaIngenio) : null;
+    return s.kg < 0 || s.kg24 > 190 || (param && s.kg24 > param * 3);
+  });
+  if (imposibles.length) {
+    const seguir = await cgDialogo({
+      titulo: 'Medida que no cuadra',
+      cuerpo: imposibles.map(([k, s]) => `<p><strong>${esc(CG_SISTEMAS[k].label)}</strong> da ${cgFmtKg(s.kg, cgLubricanteSistema(k))} (${cgFmtKgDia(s.kg24, cgLubricanteSistema(k))}).</p>`).join('') +
+        '<p>Revisa: <strong>¿se cambió el tambor?</strong> ¿Se rellenó el Farval? ¿Mediste <strong>vacío o nivel</strong>? ¿Centímetros o pulgadas?</p><p>Si algo de eso pasó, toca «Corregir medidas», marca el cambio de tambor o ajusta la forma de medir.</p>',
+      botones: [
+        { texto: 'Corregir medidas', valor: false, clase: 'btn-yellow' },
+        { texto: 'Así es, seguir', valor: true },
+      ],
+    });
+    if (!seguir) {
+      $('cg-resultado').innerHTML = '<div class="notice warn">Todavía no se guarda nada. Corrige las medidas o marca el cambio de tambor y vuelve a calcular.</div>';
+      return;
+    }
+  }
   const aceptar = await cgDialogo({
     titulo: 'Consumos calculados',
     cuerpo: `<p><strong>${esc(ingenio)}</strong> · ${esc(hoy)} · ${Object.keys(porSistema).map((k) => `${esc(CG_SISTEMAS[k].label)}: ${esc(cgLubricanteSistema(k) === 'Viscopren' ? 'Viscopren NTX' : cgLubricanteSistema(k))}`).join(' · ')}</p>

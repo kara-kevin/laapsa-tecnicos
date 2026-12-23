@@ -38,7 +38,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=83">
+<link rel="stylesheet" href="styles.css?v=84">
 </head>
 <body>
 <header class="topbar">
@@ -82,7 +82,7 @@
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <a id="descargar-apk-btn" class="btn btn-yellow" href="LAAPSA-Tecnico.apk" download style="width:100%;text-decoration:none">Descargar APK (Android)</a>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-23 · v83</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-23 · v84</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -92,6 +92,7 @@
   <nav class="nav" aria-label="Secciones">
     <div class="nav-inner" id="nav">
       <button id="nav-hoy" data-view="hoy" class="active hidden" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Hoy</button>
+      <button data-view="mi-dia" type="button">Mi día</button>
       <button data-view="checador" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Checador</button>
       <button data-view="consumo-guiado" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3s6 6.3 6 11a6 6 0 0 1-12 0c0-4.7 6-11 6-11z"/></svg>Consumo del día</button>
       <button data-view="registrar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3.5"/></svg>Preregistro</button>
@@ -120,6 +121,7 @@
       <div class="card"><h2>Técnicos hoy</h2>
         <div id="hoy-tecnicos">Cargando…</div>
       </div>
+      <div class="card"><h2>Alerta de stock · alcanza menos de 14 días</h2><div id="hoy-stock">—</div></div>
       <div class="card"><h2>Consumos del día por ingenio · <span id="hoy-consumos-fecha"></span></h2>
         <p class="muted small">Monitor del día: solo consumos reportados hoy; mañana amanece en «sin reporte hoy».</p>
         <div id="hoy-consumos">Cargando…</div>
@@ -134,6 +136,7 @@
       <div class="card"><h2>Ingenios con registro hoy</h2><div id="hoy-ingenios">—</div></div>
     </section>
 
+    <section id="view-mi-dia" class="view"><div class="card"><h2>Mi día</h2><div id="mi-dia-lunes"></div><div id="mi-dia-lista">Cargando…</div></div></section>
     <section id="view-registrar" class="view">
       <div class="card"><h2>Preregistro — Foto del reporte a mano</h2>
         <p class="muted">Toma las fotos de las <strong>dos páginas</strong> del reporte que llenaste a mano (rutina FOR-021.5) y envíaselas a <strong>Kara</strong>: ella lee tu letra, revisa las cuentas y prellena el <strong>Registro del día</strong>. Tú solo confirmas o corriges lo que falte en rojo.</p>
@@ -532,6 +535,7 @@
         <div>
           <button id="chk-entrada" class="btn btn-primary" type="button">CHECAR ENTRADA</button>
           <button id="chk-salida" class="btn btn-yellow" type="button">CHECAR SALIDA</button>
+          <button id="chk-no-fui" class="btn btn-ghost" type="button">NO FUI HOY / NO SE PUDO ENTRAR</button>
         </div>
         <p id="chk-status" class="notice info hidden"></p>
         <p id="chk-last" class="muted small"></p>
@@ -562,7 +566,7 @@
         </div>
         <p id="compendio-semana-nota" class="muted small"></p>
       </div>
-      <div id="compendio-out">—</div>
+      <div id="compendio-lunes"></div><div id="compendio-out">—</div>
     </section>
 
     <section id="view-admin" class="view">
@@ -593,15 +597,16 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=83"></script>
-<script src="app.js?v=83"></script>
-<script src="usuarios.js?v=83"></script>
-<script src="permisos.js?v=83"></script>
-<script src="modulos.js?v=83"></script>
-<script src="preregistro.js?v=83"></script>
-<script src="zafra-anterior.js?v=83"></script>
-<script src="reportes.js?v=83"></script>
-<script src="compendio.js?v=83"></script>
+<script src="config.js?v=84"></script>
+<script src="app.js?v=84"></script>
+<script src="usuarios.js?v=84"></script>
+<script src="permisos.js?v=84"></script>
+<script src="modulos.js?v=84"></script>
+<script src="preregistro.js?v=84"></script>
+<script src="zafra-anterior.js?v=84"></script>
+<script src="reportes.js?v=84"></script>
+<script src="compendio.js?v=84"></script>
+<script src="mejoras.js?v=84"></script>
 <script>
   /* Auto-actualización (Kevin 20/12: se quedó en v48): al abrir y al
    * volver de segundo plano se revisa, sin caché, si el index.html

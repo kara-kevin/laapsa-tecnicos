@@ -612,6 +612,9 @@ async function loadCompendio() {
         ${filasAlcanza}
         </tbody></table></div>`;
     }).join('');
+    const lunesEl = document.getElementById('compendio-lunes');
+    if (lunesEl) lunesEl.innerHTML = new Date(todayMX() + 'T12:00:00').getDay() === 1
+      ? '<div class="notice warn"><strong>Semáforo lunes:</strong> falta el conteo de inicio de turno por ingenio antes de mover tambores (tambos almacén por lubricante, entradas de la semana y medidas en sistema). Sin ese conteo el balance de masas queda con cortes anteriores.</div>' : '';
     el.innerHTML = tarjetas;
   } catch (e) {
     el.innerHTML = `<p class="muted small">No se pudo cargar el compendio (${esc(e.message || e)}).</p>`;

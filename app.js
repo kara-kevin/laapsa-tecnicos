@@ -732,6 +732,7 @@ function showView(name) {
   if (name === 'consumos') loadConsumos();
   if (name === 'reporte') loadReporte();
   if (name === 'checador') loadChecador();
+  if (name === 'mi-dia' && typeof laapsaPintarMiDia === 'function') laapsaPintarMiDia();
   if (name === 'reportes-fisicos') loadReportesFisicos();
   if (name === 'admin' && typeof pintarAdmin === 'function') pintarAdmin();
   if (name === 'compendio' && typeof loadCompendio === 'function') loadCompendio();
@@ -1126,7 +1127,10 @@ async function loadTecnicosHoy() {
       const ultimaEntrada = entradas[entradas.length - 1];
       const dias = ultimaEntrada ? diasCalendario(fechaMXde(ultimaEntrada.recorded_at), hoy) : null;
       let color, estado;
-      if (salidaHoy) {
+      if (salidaHoy && /NO FUI HOY/.test(salidaHoy.note || '')) {
+        color = 'amarillo';
+        estado = 'No fue hoy / no se pudo entrar · ' + ((salidaHoy.note.split('NO FUI HOY · ')[1]) || '');
+      } else if (salidaHoy) {
         color = 'azul';
         estado = `Ya checó salida hoy · Salida ${horaMXde(salidaHoy.recorded_at)}` +
           (entradaHoy ? ` · Entrada ${horaMXde(entradaHoy.recorded_at)}` : '');
