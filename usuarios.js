@@ -283,6 +283,13 @@ function aplicarAsignacion() {
       o.value.toLowerCase().includes(id.nombre.split(' ')[1].toLowerCase().replace('á', 'a').slice(0, 4)));
     if (opt) chk.value = opt.value;
   }
+  // Checador: ingenio asignado precargado (Kevin 22/12/2026), salvo
+  // que hoy ya se haya elegido otro para la visita de hoy.
+  const chkIng = $('chk-ingenio');
+  if (chkIng && asig && !chkIng.value) {
+    const opt = [...chkIng.options].find((o) => asig.ingenios.some((n) => o.value === n));
+    if (opt) chkIng.value = opt.value;
+  }
   if (!asig) return;
   // Ingenio asignado prellenado en los módulos (puede cambiarlo).
   ['reg-ingenio', 'pre-ingenio', 'cg-ingenio', 'fr-ingenio', 'tk-ingenio', 'an-ingenio', 'hist-ingenio', 'rep-ingenio'].forEach((selId) => {

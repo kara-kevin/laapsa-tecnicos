@@ -750,6 +750,19 @@ function buildSelectors() {
   if ($('tk-ingenio')) fillSelect($('tk-ingenio'), ingItems, 'Elige el ingenio');
   fillSelect($('rep-ingenio'), ingItems);
   fillSelect($('hist-ingenio'), [{ value: '', label: 'Todos' }, ...ingItems]);
+  // Checador (Kevin 22/12/2026): ingenio que se visita, arriba de
+  // todo. Si hoy ya se eligió uno (p. ej. para la salida), se
+  // conserva; si no, aplicarAsignacion pone el asignado por defecto.
+  if ($('chk-ingenio')) {
+    fillSelect($('chk-ingenio'), ingItems, 'Elige el ingenio que visitas');
+    try {
+      const ult = JSON.parse(localStorage.getItem('laapsa_chk_ingenio_v1') || 'null');
+      if (ult && ult.fecha === todayMX() && [...$('chk-ingenio').options].some((o) => o.value === ult.ingenio)) {
+        $('chk-ingenio').value = ult.ingenio;
+      }
+    } catch (e) { /* */ }
+  }
+  if ($('chk-hist-ingenio')) fillSelect($('chk-hist-ingenio'), [{ value: '', label: 'Todos los ingenios' }, ...ingItems]);
   // In test mode the test user "Prueba" is selectable from the same technician list.
   const checadorNames = testMode ? ['Prueba', ...TECNICOS_CHECADOR] : TECNICOS_CHECADOR;
   fillSelect($('chk-tecnico'), checadorNames, 'Elige el técnico');
@@ -1073,11 +1086,11 @@ async function loadTecnicosHoy() {
   try {
     const desde = new Date(Date.now() - 7 * 86400000).toISOString();
     const [chk, ult, prof] = await Promise.all([
-      sb.from('checkins').select('user_id,type,recorded_at,note')
+      sb.from('checkins').select('user_id,type,ingenio_id,recorded_at,note')
         .gte('recorded_at', desde).order('recorded_at', { ascending: true }).limit(1000),
       // Últimas entradas sin límite de fecha: para decir la fecha real
       // de la última entrada aunque haya sido hace más de 7 días.
-      sb.from('checkins').select('user_id,type,recorded_at,note')
+      sb.from('checkins').select('user_id,type,ingenio_id,recorded_at,note')
         .eq('type', 'entrada').order('recorded_at', { ascending: false }).limit(500),
       sb.from('profiles').select('id,full_name,email'),
     ]);
@@ -1123,7 +1136,8 @@ async function loadTecnicosHoy() {
         color = 'amarillo';
         estado = `Aún no checa entrada hoy · Última entrada: ayer ${horaMXde(ultimaEntrada.recorded_at)}`;
       }
-      return `<div class="list-item tecnico-hoy"><span class="estado-circulo ${color}" title="${esc(estado)}"></span><div><strong>${esc(u.nombre)}</strong> <span class="muted small">· ${esc(ingenioDe(u))}</span><div class="muted small">${esc(estado)}</div></div></div>`;
+      const visitadoHoy = chkIngenioDeCheckin(salidaHoy || entradaHoy);
+      return `<div class="list-item tecnico-hoy"><span class="estado-circulo ${color}" title="${esc(estado)}"></span><div><strong>${esc(u.nombre)}</strong> <span class="muted small">· ${esc(visitadoHoy ? 'Hoy: ' + visitadoHoy : ingenioDe(u))}</span><div class="muted small">${esc(estado)}</div></div></div>`;
     }).join('');
   } catch (e) {
     el.innerHTML = `<p class="muted small">No se pudo cargar el chequeo de los técnicos (${esc(e.message || e)}). Si es por permisos, falta aplicar en Supabase la policy de checkins propio-o-administrador.</p>`;
@@ -2523,27 +2537,66 @@ async function reversePlace(lat, lng) {
     return j.display_name || `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
   } catch (e) { return `${lat.toFixed(6)}, ${lng.toFixed(6)}`; }
 }
+/* Ingenio de un chequeo: el guardado en ingenio_id o, en
+ * pendientes/viejos sin id, el nombre anotado en la nota
+ * ("Técnico · Ingenio: X · lugar"). */
+function chkIngenioDeCheckin(r) {
+  if (!r) return '';
+  const porId = (typeof ingenioNombrePorId === 'function') ? ingenioNombrePorId(r.ingenio_id) : '';
+  if (porId) return porId;
+  const partes = String(r.note || '').split(' · ');
+  // Formato: "Técnico · Ingenio: X · lugar" (X puede traer «·»,
+  // p. ej. Tala · Tándem A, por eso va con prefijo).
+  if (partes.length > 1 && /^Ingenio:\s*/.test(partes[1])) {
+    const resto = partes.slice(1).join(' · ').replace(/^Ingenio:\s*/, '');
+    const ing = INGENIOS.map(ingenioKey)
+      .sort((a, b) => b.length - a.length)
+      .find((k) => normTexto(resto).startsWith(normTexto(k)));
+    if (ing) return ing;
+  }
+  return '';
+}
+function chkLugarCheckin(r) {
+  const partes = String((r && r.note) || '').split(' · ');
+  if (partes.length > 1 && /^Ingenio:\s*/.test(partes[1])) {
+    const resto = partes.slice(1).join(' · ').replace(/^Ingenio:\s*/, '');
+    const ing = chkIngenioDeCheckin(r);
+    if (ing && normTexto(resto).startsWith(normTexto(ing))) {
+      return resto.slice(ing.length).replace(/^\s*·\s*/, '');
+    }
+    return resto;
+  }
+  return partes.slice(1).join(' · ');
+}
 async function doCheckin(type) {
   const tech = $('chk-tecnico').value;
   if (!tech) { showErr('Elige el técnico que checa.'); return; }
+  const ingenio = $('chk-ingenio') ? $('chk-ingenio').value : '';
+  if (!ingenio) { showErr('Elige el ingenio que visitas.'); return; }
   const st = $('chk-status'); st.classList.remove('hidden'); st.textContent = 'Obteniendo GPS…';
   let gps;
   try { gps = await getGPS(); } catch (e) { st.textContent = e.message; return; }
   const place = await reversePlace(gps.lat, gps.lng);
+  if (!ingeniosFromDb && !testMode && navigator.onLine) await loadReferenceData();
   const now = new Date();
   const row = {
     user_id: currentUser ? currentUser.id : null,
-    type, latitude: gps.lat, longitude: gps.lng, accuracy_m: gps.accuracy,
+    type, ingenio_id: ingenioIdByKey(ingenio),
+    latitude: gps.lat, longitude: gps.lng, accuracy_m: gps.accuracy,
     recorded_at: now.toISOString(), device_info: navigator.userAgent.slice(0, 200),
-    note: `${tech} · ${place}`,
+    note: `${tech} · Ingenio: ${ingenio} · ${place}`,
   };
+  try {
+    localStorage.setItem('laapsa_chk_ingenio_v1',
+      JSON.stringify({ ingenio, fecha: todayMX() }));
+  } catch (e) { /* */ }
   // RLS requires user_id = auth.uid(). The dropdown names the person
   // checking in; the row is owned by the logged-in account. In the
   // 10-user rollout each technician logs in with their own account,
   // so user_id matches the person in the dropdown.
   await saveQueued('checkins', row);
   const rutaMsg = type === 'entrada' ? startRoute(tech) : await stopRoute();
-  st.textContent = `${type === 'entrada' ? 'Entrada' : 'Salida'} registrada: ${tech} · ${now.toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })} · ${place} (±${Math.round(gps.accuracy)} m)` + rutaMsg;
+  st.textContent = `${type === 'entrada' ? 'Entrada' : 'Salida'} registrada: ${tech} · ${ingenio} · ${now.toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })} · ${place} (±${Math.round(gps.accuracy)} m)` + rutaMsg;
   $('chk-last').textContent = st.textContent;
   await loadChecador();
 }
@@ -2961,7 +3014,7 @@ async function fetchAllCheckins() {
   const all = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await sb.from('checkins').select('id,user_id,type,latitude,longitude,accuracy_m,recorded_at,note').order('recorded_at', { ascending: false }).range(from, from + PAGE - 1);
+    const { data, error } = await sb.from('checkins').select('id,user_id,type,ingenio_id,latitude,longitude,accuracy_m,recorded_at,note').order('recorded_at', { ascending: false }).range(from, from + PAGE - 1);
     if (error) throw error;
     if (!data || !data.length) break;
     all.push(...data);
@@ -3141,7 +3194,8 @@ function chkRenderCheckins(list, mensajeVacio, conFecha) {
     const fecha = conFecha
       ? new Date(r.recorded_at).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit', year: 'numeric' }) + ' · '
       : '';
-    return `<div class="list-item"><strong>${esc(tech)}</strong> · ${r.type === 'entrada' ? 'Entrada' : 'Salida'} · ${fecha}${new Date(r.recorded_at).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City' })}<div class="muted small">${esc((r.note || '').split(' · ').slice(1).join(' · ') || `${r.latitude}, ${r.longitude}`)} · ±${r.accuracy_m ? Math.round(r.accuracy_m) : '—'} m${r._pending ? ' · <span class="badge warn">pendiente de subir</span>' : ''}</div></div>`;
+    const ingenio = chkIngenioDeCheckin(r);
+    return `<div class="list-item"><strong>${esc(tech)}</strong>${ingenio ? ` · <strong>${esc(ingenio)}</strong>` : ''} · ${r.type === 'entrada' ? 'Entrada' : 'Salida'} · ${fecha}${new Date(r.recorded_at).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City' })}<div class="muted small">${esc(chkLugarCheckin(r) || `${r.latitude}, ${r.longitude}`)} · ±${r.accuracy_m ? Math.round(r.accuracy_m) : '—'} m${r._pending ? ' · <span class="badge warn">pendiente de subir</span>' : ''}</div></div>`;
   }).join('');
 }
 function chkPintarHistorial() {
@@ -3159,7 +3213,9 @@ function chkPintarHistorial() {
   if (admin && selTec && selTec.value && selTec.value !== '__prueba__') {
     usuario = chkUsuarios().find((u) => u.correo === selTec.value) || null;
   }
+  const filtroIngenio = ($('chk-hist-ingenio') || {}).value || '';
   const filtrados = chkHistorialCache.filter((r) => {
+    if (filtroIngenio && normTexto(chkIngenioDeCheckin(r)) !== normTexto(filtroIngenio)) return false;
     // Nivel 2: la caché ya trae solo lo suyo; el filtro fijo no
     // debe esconderle chequeos propios por el nombre anotado.
     if (admin && selTec && selTec.value === '__prueba__' && normTexto(chkNombreChequeo(r)) !== 'prueba') return false;
@@ -3174,7 +3230,7 @@ function chkPintarHistorial() {
     + chkRenderCheckins(filtrados.slice(0, LIMITE), 'Sin chequeos para este filtro.', true)
     + (filtrados.length > LIMITE ? `<p class="muted small">Mostrando los ${LIMITE} más recientes de ${filtrados.length}.</p>` : '');
 }
-for (const id of ['chk-hist-tecnico', 'chk-hist-periodo']) {
+for (const id of ['chk-hist-tecnico', 'chk-hist-periodo', 'chk-hist-ingenio']) {
   const el = $(id);
   if (el) el.addEventListener('change', chkPintarHistorial);
 }

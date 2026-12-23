@@ -38,7 +38,7 @@
   });
 })();
 </script>
-<link rel="stylesheet" href="styles.css?v=75">
+<link rel="stylesheet" href="styles.css?v=76">
 </head>
 <body>
 <header class="topbar">
@@ -82,7 +82,7 @@
     <button id="install-btn" class="btn btn-yellow hidden" type="button">Instalar app en este teléfono</button>
     <a id="descargar-apk-btn" class="btn btn-yellow" href="LAAPSA-Tecnico.apk" download style="width:100%;text-decoration:none">Descargar APK (Android)</a>
     <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
-    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-22 · v75</p>
+    <p id="app-version" class="muted small" style="text-align:center;margin:14px 0 0">Versión 2026-12-22 · v76</p>
     <p class="muted small" style="text-align:center;margin:6px 0 0;letter-spacing:.08em">POWERED BY <strong>KARA</strong></p>
   </div>
 </div>
@@ -524,6 +524,9 @@
 
     <section id="view-checador" class="view">
       <div class="card"><h2>Checador</h2>
+        <label for="chk-ingenio">Ingenio que visitas</label>
+        <select id="chk-ingenio" required></select>
+        <p class="muted small">Viene precargado tu ingenio asignado; cámbialo si hoy visitas otro. La entrada y la salida quedan guardadas en ese ingenio.</p>
         <label for="chk-tecnico">Técnico que checa</label>
         <select id="chk-tecnico" required></select>
         <div>
@@ -538,6 +541,7 @@
       <div class="card" id="chk-card-historial"><h2 id="chk-historial-titulo">Historial — hoy</h2>
         <div class="grid2 chk-hist-filtros">
           <div id="chk-hist-tecnico-wrap"><label for="chk-hist-tecnico">Técnico</label><select id="chk-hist-tecnico"></select></div>
+          <div><label for="chk-hist-ingenio">Ingenio</label><select id="chk-hist-ingenio"></select></div>
           <div><label for="chk-hist-periodo">Periodo</label><select id="chk-hist-periodo">
             <option value="dia" selected>Día (hoy)</option>
             <option value="semana">Semana (domingo a sábado)</option>
@@ -589,15 +593,15 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=75"></script>
-<script src="app.js?v=75"></script>
-<script src="usuarios.js?v=75"></script>
-<script src="permisos.js?v=75"></script>
-<script src="modulos.js?v=75"></script>
-<script src="preregistro.js?v=75"></script>
-<script src="zafra-anterior.js?v=75"></script>
-<script src="reportes.js?v=75"></script>
-<script src="compendio.js?v=75"></script>
+<script src="config.js?v=76"></script>
+<script src="app.js?v=76"></script>
+<script src="usuarios.js?v=76"></script>
+<script src="permisos.js?v=76"></script>
+<script src="modulos.js?v=76"></script>
+<script src="preregistro.js?v=76"></script>
+<script src="zafra-anterior.js?v=76"></script>
+<script src="reportes.js?v=76"></script>
+<script src="compendio.js?v=76"></script>
 <script>
   /* Auto-actualización (Kevin 20/12: se quedó en v48): al abrir y al
    * volver de segundo plano se revisa, sin caché, si el index.html
