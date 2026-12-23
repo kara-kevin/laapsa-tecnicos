@@ -18,7 +18,9 @@
  *    fórmula de semana 1, así que no se suma.)
  *  López Mateos (anterior): chum sem1 (28.88+5)*7=237.16,
  *    sem2+ 237.2 (redondeo de la hoja); coronas 18*7.
- *  Tala (anterior): chum 44.55*7, coronas 23.17*7, sin llenado.
+ *  Tala: chumaceras parámetro por tándem (Kevin 22/12/2026):
+ *    A 35 kg/día, B 23.3 kg/día, juntos 58.3*7; coronas
+ *    23.17*7 juntos. Programa de 160 días.
  *  Pucte (anterior): chum sem1 52.5*7+180 llenado=547.5, sem2+
  *    52.5*7; coronas sem1 16.6*7+180 llenado=296.2, sem2+ 16.6*7.
  *  Ameca (hoja actual): chum sem1 27*7+225 llenado=414, sem2+
@@ -52,7 +54,7 @@ const PROGRAMA_SEMANAL = {
     coronas: { semanas: [], kgDia: 18 },
   },
   'tala': {
-    chumaceras: { semanas: [], kgDia: 44.55 },
+    chumaceras: { semanas: [], kgDia: 58.3 },
     coronas: { semanas: [], kgDia: 23.17 },
   },
   'san rafael de pucte': {
@@ -104,7 +106,18 @@ function compProgramaFecha(prog, campo, semanaNum) {
  * San Nicolás, Pedernales, transmisiones de Ameca, o aplicación
  * que LAAPSA no lubrica en ese ingenio). Misma tabla
  * PROGRAMA_SEMANAL del Compendio, sin duplicar valores. */
+/* Parámetro por tándem cuando el programa se reparte entre
+ * tándems (Tala chumaceras, Kevin 22/12/2026: A 35, B 23.3
+ * kg/día; el Compendio suma ambos = 58.3). Clave normalizada
+ * con el tándem, sin el separador «·». */
+const PROGRAMA_TANDEM_KG_DIA = {
+  'tala tandem a': { chumaceras: 35 },
+  'tala tandem b': { chumaceras: 23.3 },
+};
 function compParametroKgDia(ingenio, sistema, semanaNum) {
+  const completo = normTexto(String(ingenio || '').replace(/·/g, ' '));
+  const porTandem = PROGRAMA_TANDEM_KG_DIA[completo];
+  if (porTandem && porTandem[sistema] != null) return porTandem[sistema];
   const base = normTexto(String(ingenio || '').split('·')[0]);
   const prog = PROGRAMA_SEMANAL[base];
   const p = prog && prog[sistema];

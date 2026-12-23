@@ -1048,7 +1048,15 @@ function repProgramaCompendio(ingenioNorm, sistema) {
       typeof compProgramaSemana !== 'function') return null;
   const base = String(ingenioNorm || '').replace(/\s+(?:tandem\s+)?[ab]$/, '');
   const prog = PROGRAMA_SEMANAL[base];
-  return prog && prog[sistema] ? prog : null;
+  if (!prog || !prog[sistema]) return null;
+  /* Parámetro por tándem (Tala chumaceras A 35 / B 23.3 kg/día):
+   * la gráfica de cada tándem usa su parámetro, no el total. */
+  const porTandem = typeof PROGRAMA_TANDEM_KG_DIA !== 'undefined'
+    ? PROGRAMA_TANDEM_KG_DIA[String(ingenioNorm || '')] : null;
+  if (porTandem && porTandem[sistema] != null) {
+    return { ...prog, [sistema]: { semanas: [], kgDia: porTandem[sistema] } };
+  }
+  return prog;
 }
 function repSeriesGrafica(datos, sistema) {
   const lub = repLubricantes(datos)[sistema] || null;
