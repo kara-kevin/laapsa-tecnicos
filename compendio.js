@@ -20,7 +20,7 @@
  *    sem2+ 237.2 (redondeo de la hoja); coronas 18*7.
  *  Tala: chumaceras parámetro por tándem (Kevin 22/12/2026):
  *    A 35 kg/día, B 23.3 kg/día, juntos 58.3*7; coronas
- *    23.17*7 juntos. Programa de 160 días.
+ *    A 17.6, B 11.7 kg/día, juntos 29.3*7. Programa 160 días.
  *  Pucte (anterior): chum sem1 52.5*7+180 llenado=547.5, sem2+
  *    52.5*7; coronas sem1 16.6*7+180 llenado=296.2, sem2+ 16.6*7.
  *  Ameca (hoja actual): chum sem1 27*7+225 llenado=414, sem2+
@@ -55,7 +55,7 @@ const PROGRAMA_SEMANAL = {
   },
   'tala': {
     chumaceras: { semanas: [], kgDia: 58.3 },
-    coronas: { semanas: [], kgDia: 23.17 },
+    coronas: { semanas: [], kgDia: 29.3 },
   },
   'san rafael de pucte': {
     chumaceras: { semanas: [547.5], kgDia: 52.5 },
@@ -111,8 +111,8 @@ function compProgramaFecha(prog, campo, semanaNum) {
  * kg/día; el Compendio suma ambos = 58.3). Clave normalizada
  * con el tándem, sin el separador «·». */
 const PROGRAMA_TANDEM_KG_DIA = {
-  'tala tandem a': { chumaceras: 35 },
-  'tala tandem b': { chumaceras: 23.3 },
+  'tala tandem a': { chumaceras: 35, coronas: 17.6 },
+  'tala tandem b': { chumaceras: 23.3, coronas: 11.7 },
 };
 function compParametroKgDia(ingenio, sistema, semanaNum) {
   const completo = normTexto(String(ingenio || '').replace(/·/g, ' '));
