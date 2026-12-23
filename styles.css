@@ -155,7 +155,7 @@ th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;verti
 th{color:var(--muted);font-weight:500;font-size:13px}
 tbody tr{transition:background-color 150ms ease}
 tbody tr:hover{background:var(--surface)}
-.list-item{border:1px solid var(--line);border-radius:var(--radius-sm);padding:12px 14px;margin:8px 0;background:var(--card)}
+.list-item{border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px;margin:6px 0;background:var(--card)}
 .tabla-consumos{width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed;font-size:.95em}
 .tabla-consumos th,.tabla-consumos td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere;hyphens:auto}
 .tabla-consumos th{color:var(--muted);font-size:.78em;font-weight:500;text-transform:uppercase;letter-spacing:.03em;line-height:1.25}
@@ -268,12 +268,12 @@ html[data-tema="oscuro"] .rr-alerta-lista{background:#3a2703;border-color:#fdb02
 .foto-picker:active .foto-btn{transform:scale(.98)}
 
 /* Historial */
-.hist-item{display:flex;gap:10px;align-items:center;padding:0;overflow:hidden}
-.hist-main{flex:1;text-align:left;background:transparent;border:0;padding:14px;font:inherit;color:inherit;cursor:pointer;transition:background-color 150ms ease}
+.hist-item{display:flex;flex-direction:column;gap:6px;padding:10px 12px;margin:6px 0;overflow:hidden}
+.hist-main{width:100%;text-align:left;background:transparent;border:0;padding:0;font:inherit;font-size:15px;line-height:1.35;color:inherit;cursor:pointer;transition:background-color 150ms ease}
 .hist-main:hover{background:var(--surface)}
-.hist-abrir{display:block;color:var(--accent);font-weight:500;margin-top:4px;font-size:14px}
-.hist-descargar{margin:0 12px 0 0;white-space:nowrap}
-@media(max-width:600px){.hist-item{align-items:stretch}.hist-descargar{margin:12px 12px 12px 0}}
+.hist-abrir{display:inline;color:var(--accent);font-weight:500;margin-left:6px;font-size:14px;white-space:nowrap}
+.hist-descargar{align-self:flex-end;margin:0;padding:6px;width:36px;height:36px;min-height:0;display:inline-flex;align-items:center;justify-content:center}
+@media(max-width:600px){.hist-item{padding:9px 11px}.hist-descargar{align-self:flex-end}}
 .detalle-acciones{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
 .detalle-acciones .btn{margin-top:0}
 
