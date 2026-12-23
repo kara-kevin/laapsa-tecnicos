@@ -496,6 +496,34 @@ async function loadCompendio() {
       });
     } catch (e) { cambiadas = {}; }
     const fmt = (v) => v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10} kg`;
+    /* Almacén compartido Tala A+B (Kevin 23/12/2026): NO repartir
+     * 60/40. Existencia total del almacén ÷ consumo diario SUMADO
+     * de ambos tándems por aplicación (ej. 30+30=60 kg/día;
+     * 1 tambo 46K 180 kg ÷ 60 = 3 días). Otros ingenios no
+     * comparten almacén entre tarjetas. */
+    const compPromedioBase = (b) => {
+      const sem = dias.filter((r) => r._base === b && r.capture_date >= domingo && r.capture_date <= sabado);
+      return compPromedioUltimos7(
+        sem.filter((r) => !/ajuste de cierre/i.test(r.notes || '')).map((r) => { const kg = compParseKg(r);
+          const diasTank = Math.max(0, ...(consumosPorBase[b] || [])
+            .filter((c) => c.fecha === r.capture_date).map((c) => c.dias || 1));
+          return { fecha: r.capture_date, kg, dias: Math.max(kg.diasPeriodo || 1, diasTank) }; }),
+        (consumosPorBase[b] || []).filter((c) => !c.invalido && c.fecha >= domingo && c.fecha <= sabado));
+    };
+    const compSisBase = (b) => [...dias.filter((r) => r._base === b && r.capture_date <= sabado)]
+      .sort((a, c) => String(a.capture_date).localeCompare(String(c.capture_date)) ||
+        String(a.hora || '').localeCompare(String(c.hora || '')))
+      .map((r) => compSistemasKgPorAplicacion(r.notes, r.ingenio))
+      .filter((x) => Object.values(x).some((v) => v !== null)).pop() || null;
+    const compInvBase = (b) => {
+      const invs = dias.filter((r) => r._base === b && r.capture_date <= sabado && compParseInventario(r.notes))
+        .sort((a, c) => String(a.capture_date).localeCompare(String(c.capture_date)));
+      return invs.length ? { inv: compParseInventario(invs[invs.length - 1].notes), fecha: invs[invs.length - 1].capture_date } : null;
+    };
+    const talaProm = { a: compPromedioBase('tala tandem a'), b: compPromedioBase('tala tandem b') };
+    const talaSis = { a: compSisBase('tala tandem a'), b: compSisBase('tala tandem b') };
+    const talaInv = [compInvBase('tala tandem a'), compInvBase('tala tandem b')].filter(Boolean)
+      .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).pop() || null;
     const tarjetas = COMPENDIO_INGENIOS.map((nombre) => {
       const base = compClave(nombre);
       const prog = PROGRAMA_SEMANAL[base];
@@ -641,19 +669,28 @@ async function loadCompendio() {
       /* Existencia/consumo/alcanza por lubricante (Kevin 23/12/2026):
        * lubricante distinto por aplicación = línea por aplicación;
        * mismo lubricante en ambas = gasto diario total y días que da.
-       * Tala: almacén compartido entre tándems, se reparte por
-       * programa (A 60% / B 40%) y se etiqueta como asignado. */
+       * Tala: almacén COMPARTIDO A+B, sin reparto: existencia total
+       * ÷ consumo diario sumado de ambos tándems por aplicación. */
       const esTala = base === 'tala tandem a' || base === 'tala tandem b';
-      const parteTala = base === 'tala tandem a' ? 35 / 58.3 : 23.3 / 58.3;
       const datosAp = aplicaciones.map((ap) => {
-        const prom = promedio7[ap.clave];
-        const tambos = inv ? inv[ap.lubricante === 'Viscopren' ? 'NTX' : ap.lubricante] : null;
+        const claveInv = ap.lubricante === 'Viscopren' ? 'NTX' : ap.lubricante;
+        let prom = promedio7[ap.clave];
+        let tambos = inv ? inv[claveInv] : null;
+        let kgSistemas = sisUltimo ? sisUltimo[ap.clave] : null;
+        let promA = null, promB = null;
+        if (esTala) {
+          promA = talaProm.a[ap.clave]; promB = talaProm.b[ap.clave];
+          const kgDia = (promA?.kgDia || 0) + (promB?.kgDia || 0);
+          prom = (promA || promB) ? { kgDia, dias: Math.max(promA?.dias || 0, promB?.dias || 0) } : null;
+          tambos = talaInv ? talaInv.inv[claveInv] : tambos;
+          const sisA = talaSis.a ? talaSis.a[ap.clave] : null;
+          const sisB = talaSis.b ? talaSis.b[ap.clave] : null;
+          kgSistemas = (sisA === null && sisB === null) ? null : (sisA || 0) + (sisB || 0);
+        }
         const kgAlmacenTotal = (tambos === null || tambos === undefined)
           ? null : tambos * COMP_KG_TAMBO[ap.lubricante];
-        const kgAlmacen = kgAlmacenTotal === null ? null
-          : esTala ? kgAlmacenTotal * parteTala : kgAlmacenTotal;
-        const kgSistemas = sisUltimo ? sisUltimo[ap.clave] : null;
-        return { ap, prom, tambos, kgAlmacenTotal, kgAlmacen, kgSistemas };
+        const kgAlmacen = kgAlmacenTotal;
+        return { ap, prom, promA, promB, tambos, kgAlmacenTotal, kgAlmacen, kgSistemas };
       });
       const lineasAlcanza = [];
       const filasAlcanza = Object.entries(porLubricante).map(([lub, apps]) => {
@@ -671,9 +708,11 @@ async function loadCompendio() {
         const existencia = tambos === null || tambos === undefined
           ? `Existencia ${nombreLub}: sin registrar`
           : `Existencia ${nombreLub}: ${tambos} tambos / ${fmtAp(ds[0].kgAlmacenTotal, lub)} en almacén` +
-            (esTala ? ` (compartido Tala A+B; asignado a este tándem ${fmtAp(kgAlmacen, lub)})` : '') +
+            (esTala ? ' (almacén compartido Tala A+B)' : '') +
             (haySistemas ? ` + ${fmtAp(kgSistemas, lub)} en sistemas` : '');
-        const consumo = apps.length > 1
+        const consumo = esTala && apps.length === 1
+          ? `${apps[0].nombre} A+B consumen ${fmt1(enUnidad(promTotal, lub))} ${unidadDe(lub)}/día (A ${ds[0].promA ? fmt1(enUnidad(ds[0].promA.kgDia, lub)) : '—'} + B ${ds[0].promB ? fmt1(enUnidad(ds[0].promB.kgDia, lub)) : '—'})`
+          : apps.length > 1
           ? `${apps.map((a) => a.nombre).join(' + ')} consumen ${fmt1(enUnidad(promTotal, lub))} ${unidadDe(lub)}/día en total`
           : `${apps[0].nombre} consume ${ds[0].prom ? fmt1(enUnidad(ds[0].prom.kgDia, lub)) : '—'} ${unidadDe(lub)}/día`;
         const cuenta = (kgStock !== null && promTotal > 0)
