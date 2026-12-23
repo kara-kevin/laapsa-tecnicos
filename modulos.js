@@ -31,17 +31,23 @@ const CG_SISTEMAS = {
 const CG_FACTOR_46K = { farval: 1.496, tambor: 2.345 };
 const CG_DENSIDADES = { '46K': 0.9, Viscopren: 0.889, BR25000: 0.892 };
 
-function cgFactorKgCm(tipo, lubricante) {
+function cgEsPanuco(ingenio) { return /p[aá]nuco/i.test(String(ingenio || '')); }
+function cgFactorKgCm(tipo, lubricante, ingenio) {
   /* Kevin 20/12/2026: el tambor de Viscopren (NTX) da 2.54 kg por
-   * centímetro, no el factor escalado por densidad. */
-  if (tipo === 'tambor' && lubricante === 'Viscopren') return 2.54;
+   * centímetro, no el factor escalado por densidad. Pánuco
+   * (Kevin 23/12/2026): tambo de 88 cm con 12 cm de vacío lleno,
+   * 76 cm de grasa y 190 kg, o sea 2.50 kg/cm exactos. */
+  if (tipo === 'tambor' && lubricante === 'Viscopren') return cgEsPanuco(ingenio) ? 2.50 : 2.54;
   const den = (typeof densities !== 'undefined' && densities[lubricante]) || CG_DENSIDADES[lubricante] || 0.9;
   return CG_FACTOR_46K[tipo] * (den / 0.9);
 }
 /* Medidas del tambor según lubricante (Kevin 20/12/2026): 87 cm de
  * alto total; lleno marca 16 cm de vacío en 46K/BR25000 y ~11 cm en
  * Viscopren. Líquido lleno = 87 - vacío lleno. */
-function cgTamborMedidas(lubricante) {
+function cgTamborMedidas(lubricante, ingenio) {
+  if (lubricante === 'Viscopren' && cgEsPanuco(ingenio)) {
+    return { alturaCm: 76, vacioLlenoCm: 12 };
+  }
   return lubricante === 'Viscopren'
     ? { alturaCm: 76, vacioLlenoCm: 11 }
     : { alturaCm: 71, vacioLlenoCm: 16 };
@@ -49,25 +55,25 @@ function cgTamborMedidas(lubricante) {
 function cgACm(valor, unidad) { return unidad === 'pulgadas' ? valor * 2.54 : valor; }
 /* Consumo kg de una medida: baja el nivel = gasto. Vacío sube cuando
  * baja el nivel, por eso el signo se invierte según el modo. */
-function cgConsumoMedidaKg(medida, lubricante, ayer, hoy) {
+function cgConsumoMedidaKg(medida, lubricante, ayer, hoy, ingenio) {
   const nivelAyer = ayer.modo === 'vacio' ? -cgACm(ayer.valor, ayer.unidad) : cgACm(ayer.valor, ayer.unidad);
   const nivelHoy = hoy.modo === 'vacio' ? -cgACm(hoy.valor, hoy.unidad) : cgACm(hoy.valor, hoy.unidad);
-  return (nivelAyer - nivelHoy) * cgFactorKgCm(medida.tipo, lubricante);
+  return (nivelAyer - nivelHoy) * cgFactorKgCm(medida.tipo, lubricante, ingenio);
 }
 /* Cambio de tambor (Kevin 20/12/2026): si se puso tambor nuevo, hoy
  * puede dar más nivel que la vez anterior. Consumo = lo que se gastó
  * del tambor anterior (anterior -> lo que quedaba al cambiarlo, vacío
  * total si no se anotó) + lo gastado del nuevo (lleno -> hoy). */
-function cgConsumoCambioTamborKg(medida, lubricante, anterior, hoy, restante, pref) {
-  const tm = cgTamborMedidas(lubricante);
+function cgConsumoCambioTamborKg(medida, lubricante, anterior, hoy, restante, pref, ingenio) {
+  const tm = cgTamborMedidas(lubricante, ingenio);
   const altura = tm.alturaCm;
   const vacioLleno = tm.vacioLlenoCm;
   const restanteLectura = (restante === null || restante === undefined || isNaN(restante))
     ? { valor: pref.modo === 'vacio' ? altura + vacioLleno : 0, unidad: 'cm', modo: pref.modo }
     : { valor: restante, unidad: pref.unidad, modo: pref.modo };
   const lleno = { valor: pref.modo === 'vacio' ? vacioLleno : altura, unidad: 'cm', modo: pref.modo };
-  return cgConsumoMedidaKg(medida, lubricante, anterior, restanteLectura) +
-    cgConsumoMedidaKg(medida, lubricante, lleno, hoy);
+  return cgConsumoMedidaKg(medida, lubricante, anterior, restanteLectura, ingenio) +
+    cgConsumoMedidaKg(medida, lubricante, lleno, hoy, ingenio);
 }
 function cgEsAmeca(ingenio) { return /ameca/i.test(ingenio || ''); }
 /* Lubricante por sistema según el mapa fijo de Kevin (20/12/2026,
@@ -786,7 +792,7 @@ async function cgCalcularYGuardar() {
     }
     const dias = cgDiasEntre(anterior.fecha, hoy);
     if (dias < 1) { faltantes.push(`${medida.label}: la medida anterior no es de un día antes.`); continue; }
-    const tmAviso = medida.tipo === 'tambor' ? cgTamborMedidas(cgLubricanteSistema(medida.sistema)) : null;
+    const tmAviso = medida.tipo === 'tambor' ? cgTamborMedidas(cgLubricanteSistema(medida.sistema), ingenio) : null;
     const limiteCm = (tmAviso ? tmAviso.alturaCm : medida.alturaCm) +
       (pref.modo === 'vacio' ? (tmAviso ? tmAviso.vacioLlenoCm : (medida.vacioLlenoCm || 0)) : 0) + 5;
     if (cgACm(valorHoy, pref.unidad) > limiteCm ||
@@ -803,9 +809,9 @@ async function cgCalcularYGuardar() {
     }
     const kg = cambioTambor
       ? cgConsumoCambioTamborKg(medida, lubricante, anterior,
-          { valor: valorHoy, unidad: pref.unidad, modo: pref.modo }, restante, pref)
+          { valor: valorHoy, unidad: pref.unidad, modo: pref.modo }, restante, pref, ingenio)
       : cgConsumoMedidaKg(medida, lubricante, anterior,
-          { valor: valorHoy, unidad: pref.unidad, modo: pref.modo });
+          { valor: valorHoy, unidad: pref.unidad, modo: pref.modo }, ingenio);
     detalle.push({ medida, valorHoy, pref, anterior, dias, kg, lubricante, cambioTambor, restante });
   }
   if (faltanAyer.length) { await cgAvisarFaltanAyer(faltanAyer, conAyer); return; }
@@ -1008,7 +1014,7 @@ async function cgSincronizar(row, sistema, finalKgDia) {
   if (!ingenioId) return false;
   const kgDiaFinal = (finalKgDia === null || finalKgDia === undefined || isNaN(Number(finalKgDia)))
     ? row.kgDia : Math.round(Number(finalKgDia) * 10) / 10;
-  const factor = cgFactorKgCm(sistema.tipo, row.lubricante);
+  const factor = cgFactorKgCm(sistema.tipo, row.lubricante, row.ingenio);
   const deltaCm = row.gastoKg / factor;
   const tecnico = row.tecnico || cgNombreTecnico();
   const notes = `Consumo del día · tecnico: ${tecnico} · sistema: ${row.sistema} · final ${kgDiaFinal} kg/día` +
@@ -1018,7 +1024,7 @@ async function cgSincronizar(row, sistema, finalKgDia) {
     technician_id: currentUser.id, tank_kind: sistema.tankKind, circuit: sistema.circuit,
     lubricant: row.lubricante,
     density_used: (typeof densities !== 'undefined' && densities[row.lubricante]) || CG_DENSIDADES[row.lubricante] || 0.9,
-    radius_cm: sistema.tipo === 'farval' ? 23 : (row.lubricante === 'Viscopren' ? 30.15 : 28.8),
+    radius_cm: sistema.tipo === 'farval' ? 23 : Math.round(Math.sqrt(factor * 1000 / (Math.PI * ((typeof densities !== 'undefined' && densities[row.lubricante]) || CG_DENSIDADES[row.lubricante] || 0.9))) * 100) / 100,
     vacuum_start_cm: Math.round(deltaCm * 100) / 100, vacuum_end_cm: 0,
     hours_measured: row.horasEfectivas || (row.dias ? row.dias * 24 : 24),
     consumption_24h_kg: kgDiaFinal,

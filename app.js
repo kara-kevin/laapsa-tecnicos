@@ -993,7 +993,7 @@ $('registrar-form').addEventListener('submit', async (e) => {
           if (v === undefined || v === null || v === '') return 'transmisión medida —; ';
           const cm = $('rd-unidad').value === 'pulgadas' ? Number(v) * 2.54 : Number(v);
           const lub = (typeof lubricantesDeIngenio === 'function' ? lubricantesDeIngenio(ingenioKey(ing)).transmisiones : null) || '46K';
-          const kg = (typeof cgFactorKgCm === 'function') ? cm * cgFactorKgCm('tambor', lub) : cm * 2.345;
+          const kg = (typeof cgFactorKgCm === 'function') ? cm * cgFactorKgCm('tambor', lub, ingenioKey(ing)) : cm * 2.345;
           return `transmisión medida ${v} ${$('rd-unidad').value}, existencia kg ${Math.round(kg * 10) / 10}; `; })() +
         `consumo chumaceras ${consumoChKg ?? '—'} kg, coronas ${consumoCorKg ?? '—'} kg, transmisiones ${consumoTraKg ?? '—'} kg; ` +
         `consumo calculado ${consumoCalcKg ?? '—'} kg/día; ` +
@@ -1772,7 +1772,9 @@ function for021Render(d) {
     const med = num(for021Val(d, [medId], ''));
     if (med === null) return '';
     const cm = unidad === 'pulgadas' ? med * 2.54 : med;
-    const factor = (tipo === 'farval' ? 1.496 : 2.345) * (densidadDe(lubIds) / 0.9);
+    const factor = (typeof cgFactorKgCm === 'function')
+      ? cgFactorKgCm(tipo, lubsF021[sistema] || '46K', d.ingenioNombre || '')
+      : (tipo === 'farval' ? 1.496 : 2.345) * (densidadDe(lubIds) / 0.9);
     const nivelCm = (tipo === 'farval' && /vac/.test(modoMedida)) ? Math.max(0, 77 - cm) : cm;
     return fmtKg(nivelCm * factor, sistema);
   };

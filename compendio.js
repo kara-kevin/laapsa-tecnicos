@@ -249,7 +249,7 @@ function compSistemasKgPorAplicacion(notes, ingenio) {
   const lubs = (typeof lubricantesDeIngenio === 'function')
     ? lubricantesDeIngenio(ingenio || '') : { chumaceras: '46K', coronas: '46K', transmisiones: '46K' };
   const factor = (tipo, lub) => (typeof cgFactorKgCm === 'function')
-    ? cgFactorKgCm(tipo, lub || '46K')
+    ? cgFactorKgCm(tipo, lub || '46K', ingenio)
     : (tipo === 'farval' ? 1.496 : 2.345);
   const ex = /existencias kg trasvase\s*([0-9]+(?:[.,][0-9]+)?|—),\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 1\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 2\s*([0-9]+(?:[.,][0-9]+)?|—)/i.exec(t);
   const med = /medidas\s*\((cm|pulgadas)\)\s*trasvase\s*([0-9]+(?:[.,][0-9]+)?|—),\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 1\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 2\s*([0-9]+(?:[.,][0-9]+)?|—)/i.exec(t);
