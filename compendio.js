@@ -202,21 +202,23 @@ function compParseKg(c) {
 }
 function compParseInventario(notes) {
   /* Formato puede omitir lubricantes (ej. Tala: «inventario tambos
-   * 46K 17, NTX 10» sin 25000); antes eso dejaba stock null y el
-   * Alcanza contaba solo sistemas (2.3 días Tala, Kevin 23/12). */
+   * 46K 17, NTX 10» sin 25000). Solo el segmento tras «inventario»
+   * (no toda la nota) y el ÚLTIMO segmento que traiga tambos: la
+   * nota puede traer «inventario 25000 en blanco» del prellenado y
+   * después el inventario real del registro (Tala B 21/12). */
   const t = notes || '';
   if (!/inventario/i.test(t)) return null;
-  const n = (re) => { const m = re.exec(t); if (!m) return null;
-    const v = parseFloat(String(m[1]).replace(',', '.')); return isNaN(v) ? null : v; };
-  /* Formatos: «inventario tambos 46K 17, NTX 10, 25000 0»,
-   * «inventario 17 tambos 46K, 10 NTX», «inventario 16 NTX»,
-   * «Inventario almacén: 8 tambos 46K, 2 NTX». */
-  const seg = (t.split(/inventario/i)[1] || '').slice(0, 90);
-  const r = { '46K': n(/46K\s*([0-9]+(?:[.,][0-9]+)?)/i) ?? n(/([0-9]+(?:[.,][0-9]+)?)\s*tambos?\s*46K/i),
-    NTX: n(/NTX\s*([0-9]+(?:[.,][0-9]+)?)/i) ?? n(/([0-9]+(?:[.,][0-9]+)?)\s*(?:tambos?\s*)?NTX/i),
-    BR25000: n(/(?:BR\s*)?25000\s*([0-9]+(?:[.,][0-9]+)?)/i) ?? n(/([0-9]+(?:[.,][0-9]+)?)\s*(?:tambos?\s*)?(?:BR\s*)?25000/i) };
-  if (!/tambos|almac/i.test(seg) && r['46K'] === null && r.NTX === null && r.BR25000 === null) return null;
-  return (r['46K'] === null && r.NTX === null && r.BR25000 === null) ? null : r;
+  let resultado = null;
+  t.split(/inventario/i).slice(1).forEach((parte) => {
+    const seg = parte.slice(0, 90);
+    const ns = (re) => { const m = re.exec(seg); if (!m) return null;
+      const v = parseFloat(String(m[1]).replace(',', '.')); return isNaN(v) ? null : v; };
+    const r = { '46K': ns(/46K\s*([0-9]+(?:[.,][0-9]+)?)/i) ?? ns(/([0-9]+(?:[.,][0-9]+)?)\s*tambos?\s*46K/i),
+      NTX: ns(/NTX\s*([0-9]+(?:[.,][0-9]+)?)/i) ?? ns(/([0-9]+(?:[.,][0-9]+)?)\s*(?:tambos?\s*)?NTX/i),
+      BR25000: ns(/(?:BR\s*)?25000\s*([0-9]+(?:[.,][0-9]+)?)/i) ?? ns(/([0-9]+(?:[.,][0-9]+)?)\s*(?:tambos?\s*)?(?:BR\s*)?25000/i) };
+    if (/tambos|almac/i.test(seg) && (r['46K'] !== null || r.NTX !== null || r.BR25000 !== null)) resultado = r;
+  });
+  return resultado;
 }
 
 /* Balance de masas (Kevin 20/12/2026): consumo = existencia total
@@ -252,7 +254,8 @@ function compSistemasKgPorAplicacion(notes, ingenio) {
   const ex = /existencias kg trasvase\s*([0-9]+(?:[.,][0-9]+)?|—),\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 1\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 2\s*([0-9]+(?:[.,][0-9]+)?|—)/i.exec(t);
   const med = /medidas\s*\((cm|pulgadas)\)\s*trasvase\s*([0-9]+(?:[.,][0-9]+)?|—),\s*coronas\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 1\s*([0-9]+(?:[.,][0-9]+)?|—),\s*Farval 2\s*([0-9]+(?:[.,][0-9]+)?|—)/i.exec(t);
   const traKg = num(/transmisi[oó]n existencia kg\s*([0-9]+(?:[.,][0-9]+)?)/i);
-  const traMed = /transmisi[oó]n medida\s*([0-9]+(?:[.,][0-9]+)?|—)\s*(cm|pulgadas)?/i.exec(t);
+  const traMed = /transmisi[oó]n medida\s*([0-9]+(?:[.,][0-9]+)?|—)\s*(cm|pulgadas)?/i.exec(t)
+    || /medidas cm[^;]*transmisi[oó]n\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:,|;|\/)/i.exec(t);
   if (ex || med || traKg !== null || (traMed && traMed[1] !== '—')) {
     const aCm = (v) => (med && /pulg/i.test(med[1])) ? v * 2.54 : v;
     const partes = [
@@ -281,7 +284,7 @@ function compSistemasKgPorAplicacion(notes, ingenio) {
    * «Medidas nivel: trasvase 53 cm/138.6 kg, coronas 32 cm/83.7 kg».
    * Sin esto el parser tomaba el consumo escrito como existencia
    * de coronas. */
-  const segM = /(?:medidas(?:\s+nivel|\s+escritas)?|existencias escritas)\s*:?\s*([^.;\n]*)/i.exec(t);
+  const segM = /(?:medidas(?:\s+nivel|\s+escritas)?|existencias escritas)\s*:?\s*([^;\n]*)/i.exec(t); /* ; separa, el punto decimal no */
   if (segM) {
     const seg = segM[1];
     const kgDe = (nombre) => {
@@ -297,12 +300,13 @@ function compSistemasKgPorAplicacion(notes, ingenio) {
     suma('transmisiones', kgDe('transmisi[oó]n'));
     if (Object.values(porAp).some((v) => v !== null)) return porAp;
   }
-  suma('chumaceras', num(/trasvase\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
-  suma('coronas', num(/(?:^|[,;]\s*)coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma('chumaceras', num(/trasvase\s*([0-9]+(?:[.,][0-9]+)?)\s*kg\s*\//i));
+  suma('coronas', num(/(?:^|[,;]\s*)coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg\s*\//i));
   const corL = num(/tambo coronas sistema\s*([0-9]+(?:[.,][0-9]+)?)\s*L/i);
   if (corL !== null && porAp.coronas === null) suma('coronas', corL * 0.892);
-  suma('chumaceras', num(/Farval 1(?: y 2)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
-  suma('chumaceras', num(/Farval 2\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  suma('chumaceras', num(/Farval 1(?: y 2)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg\s*\//i));
+  suma('chumaceras', num(/Farval 2\s*([0-9]+(?:[.,][0-9]+)?)\s*kg\s*\//i));
+  suma('transmisiones', num(/transmisi[oó]n\s*([0-9]+(?:[.,][0-9]+)?)\s*kg\s*\//i));
   return porAp;
 }
 function compSistemasKg(notes, ingenio) {
@@ -529,14 +533,23 @@ async function loadCompendio() {
       const prog = PROGRAMA_SEMANAL[base];
       const mios = dias.filter((r) => r._base === base && r.capture_date <= sabado);
       const semana = mios.filter((r) => r.capture_date >= domingo && r.capture_date <= sabado);
+      /* Corte real de la semana: último día con dato (captura o
+       * tank) dentro de la semana, no hoy. Programa y real se
+       * comparan sobre el MISMO periodo; antes el programa iba a
+       * miércoles y el real solo a martes (-25% artificial). */
+      const fechasSemana = [...semana.map((r) => r.capture_date),
+        ...(consumosPorBase[base] || []).filter((c) => !c.invalido && c.fecha >= domingo && c.fecha <= sabado).map((c) => c.fecha)]
+        .filter((f) => f <= todayMX()).sort();
+      const corteSemana = fechasSemana.length ? fechasSemana[fechasSemana.length - 1]
+        : (sabado <= todayMX() ? sabado : todayMX());
+      const diasSemana = Math.max(1, Math.min(7, compDiasEntre(domingo, corteSemana)));
       const suma = (lista, campo, prorratearSemana) => {
         let s = null;
         lista.forEach((r) => {
           const parsed = compParseKg(r); const v = parsed[campo];
           if (v === null) return;
           const dias = parsed.diasPeriodo > 0 ? parsed.diasPeriodo : 1;
-          const diasSem = sabado <= todayMX() ? 7 : Math.max(1, Math.min(7, compDiasEntre(domingo, todayMX())));
-          s = (s || 0) + (prorratearSemana ? v * Math.min(diasSem, dias) / dias : v);
+          s = (s || 0) + (prorratearSemana ? v * Math.min(diasSemana, dias) / dias : v);
         });
         return s;
       };
@@ -571,7 +584,6 @@ async function loadCompendio() {
       /* Semana en curso: programa prorrateado a los días
        * transcurridos (domingo a hoy), no la semana completa. */
       const hoy = todayMX();
-      const diasSemana = sabado <= hoy ? 7 : Math.max(1, Math.min(7, compDiasEntre(domingo, hoy)));
       const frac = diasSemana / 7;
       const progSemCh0 = compProgramaSemana(prog, 'chumaceras', semanaNum);
       const progSemCor0 = compProgramaSemana(prog, 'coronas', semanaNum);
@@ -613,15 +625,38 @@ async function loadCompendio() {
         return hay ? s : null;
       };
       let balanceSemana = null, balanceFecha = null, balanceNota = '';
-      if (corteActual && corteAnterior) {
-        const ent = entradasEntre(corteAnterior.capture_date, corteActual.capture_date);
-        balanceSemana = compExistenciaTotal(corteAnterior) - compExistenciaTotal(corteActual) + (ent || 0);
-        balanceNota = `cortes ${corteAnterior.capture_date} → ${corteActual.capture_date}${ent === null ? ', sin entradas registradas (se asume 0)' : `, entradas ${Math.round(todoBRDif ? ent / 0.892 : ent)} ${todoBRDif ? 'litros' : 'kg'}`}`;
+      /* Balance solo si es lógico: corte actual dentro de la semana,
+       * distinto del anterior, sistemas completos en ambos cortes y
+       * sin aumento de almacén sin entradas registradas (si entraron
+       * tambos y no se registraron, el balance da negativo falso).
+       * Tala: almacén compartido A+B, balance por tándem no aplica. */
+      const corteCompleto = (r) => {
+        if (!r) return false;
+        const sis = compSistemasKgPorAplicacion(r.notes, r.ingenio);
+        const lubsC = (typeof lubricantesDeIngenio === 'function') ? lubricantesDeIngenio(nombre) : {};
+        return Object.entries(lubsC).filter(([, l]) => l).every(([ap]) => sis[ap] !== null);
+      };
+      const invKg = (r) => { const i2 = compParseInventario(r.notes); if (!i2) return null;
+        return Object.entries(i2).reduce((a, [k, v]) => a + (v === null ? 0 : v * COMP_KG_TAMBO[k]), 0); };
+      const balanceValido = (ant, act) => {
+        if (!ant || !act || ant.capture_date >= act.capture_date) return null;
+        if (!corteCompleto(ant) || !corteCompleto(act)) return null;
+        if (base === 'tala tandem a' || base === 'tala tandem b') return null;
+        const ent = entradasEntre(ant.capture_date, act.capture_date);
+        if (ent === null && invKg(act) > invKg(ant)) return null;
+        const b = compExistenciaTotal(ant) - compExistenciaTotal(act) + (ent || 0);
+        return b < 0 ? null : { b, ent };
+      };
+      const balSem = (corteActual && corteActual.capture_date >= domingo)
+        ? balanceValido(corteAnterior, corteActual) : null;
+      if (balSem) {
+        balanceSemana = balSem.b;
+        balanceNota = `cortes ${corteAnterior.capture_date} → ${corteActual.capture_date}${balSem.ent === null ? ', sin entradas registradas (se asume 0)' : `, entradas ${Math.round(todoBRDif ? balSem.ent / 0.892 : balSem.ent)} ${todoBRDif ? 'litros' : 'kg'}`}`;
+      } else if (corteActual && corteAnterior) {
+        balanceNota = 'faltan cortes completos o entradas registradas';
       }
-      if (corteActual && cortes.length && cortes[0].capture_date < corteActual.capture_date) {
-        const ent = entradasEntre(cortes[0].capture_date, corteActual.capture_date);
-        balanceFecha = compExistenciaTotal(cortes[0]) - compExistenciaTotal(corteActual) + (ent || 0);
-      }
+      const balFecha = cortes.length ? balanceValido(cortes[0], corteActual) : null;
+      if (balFecha) balanceFecha = balFecha.b;
       const invs = mios.filter((r) => compParseInventario(r.notes))
         .sort((a, b) => String(a.capture_date).localeCompare(String(b.capture_date)));
       const inv = invs.length ? compParseInventario(invs[invs.length - 1].notes) : null;
@@ -732,12 +767,13 @@ async function loadCompendio() {
         const pc = (d === null || !progV) ? null : d / progV * 100;
         return `<div>${etiqueta}: <strong>${real === null ? 'sin reporte' : fmtAp(real, lub)}</strong> / programa ${prog ? fmtAp(progV, lub) : 'sin programa'} · diferencia ${d === null ? '—' : (d > 0 ? '+' : '') + fmtAp(d, lub)}${pc === null ? '' : ` (${pc > 0 ? '+' : ''}${fmt1(pc)}%)`}</div>`;
       };
-      const estado = !mios.length ? 'sin-datos' : semaforo;
+      const hayDatos = mios.length > 0 || (consumosPorBase[base] || []).some((c) => !c.invalido);
+      const estado = !hayDatos ? 'sin-datos' : semaforo;
       const excepciones = [];
       if (minAlcanza !== null && minAlcanza < 7) excepciones.push(`stock alcanza ${fmt1(minAlcanza)} días`);
       if (semaforo === 'rojo') excepciones.push(`consumo sobre programa ${difTxt}`);
       if (mios.length && !semana.length) excepciones.push('sin reporte esta semana');
-      if (!mios.length) excepciones.push('sin datos en la app');
+      if (!hayDatos) excepciones.push('sin datos en la app');
       const html = `<div class="card">
         <details>
         <summary style="cursor:pointer"><span class="estado-circulo ${semaforo}"></span> <strong>${esc(nombre)}</strong> · semana ${semanaNum && semanaNum >= 1 ? semanaNum : '—'}
