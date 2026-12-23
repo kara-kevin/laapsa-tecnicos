@@ -336,7 +336,9 @@ function compPromedioUltimos7(capturas, consumos) {
     const dias = Number(c.dias) > 0 ? Number(c.dias) : 1;
     ['chumaceras', 'coronas', 'transmisiones'].forEach((k) => {
       if (c.kg[k] === null || c.kg[k] === undefined) return;
-      deCapturas.set(`${c.fecha}|${k}`, { kgDia: Number(c.kg[k]) / dias, dias });
+      const diasCampo = Number(c.diasPorCampo && c.diasPorCampo[k]) > 0
+        ? Number(c.diasPorCampo[k]) : dias;
+      deCapturas.set(`${c.fecha}|${k}`, { kgDia: Number(c.kg[k]) / diasCampo, dias: diasCampo });
     });
   });
   /* tank_logs manda: trae periodo real (horas) y kg/día; la captura
@@ -461,11 +463,11 @@ async function loadCompendio() {
         if (/ajuste cierre|tecnico:\s*prueba/i.test(t.notes || '')) return;
         const base = compClave(ingenioNombre);
         (consumosPorBase[base] = consumosPorBase[base] || [])
-          .push({ fecha, sistema, kgDia, dias: Math.max(1, horas / 24), kgTotal: Number(t.consumption_kg) || kgDia * Math.max(1, horas / 24) });
+          .push({ fecha, sistema, kgDia, dias: Math.max(1, horas / 24), kgTotal: Number(t.consumption_kg) || kgDia * Math.max(1, horas / 24), escritoDia: /kg\/día escrito/i.test(t.notes || '') });
       };
       if (!testMode) {
         const tanks = await compTraerTodo(() => sb.from('tank_logs')
-          .select('client_uuid,ingenio_id,log_date,circuit,consumption_24h_kg,consumption_kg,hours_measured,created_at')
+          .select('client_uuid,ingenio_id,log_date,circuit,consumption_24h_kg,consumption_kg,hours_measured,notes,created_at')
           .lte('log_date', sabado)
           .order('created_at', { ascending: true }));
         (tanks || []).forEach((t) => agregarTank(t, ingenioNombrePorId(t.ingenio_id)));
@@ -475,6 +477,22 @@ async function loadCompendio() {
         agregarTank(it.payload, it.payload.ingenio || ingenioNombrePorId(it.payload.ingenio_id));
       }
     } catch (e) { /* promedio solo con captures */ }
+    /* Kevin 23/12/2026: si el técnico vuelve cada 3 o más días, el
+     * consumo total entre visitas se divide entre los días que tardó
+     * en volver a haber dato. Aplica a tank_logs sin periodo explícito
+     * mayor a un día y que no vengan ya como kg/día escrito. */
+    Object.values(consumosPorBase).forEach((lista) => {
+      const previos = {};
+      lista.filter((c) => !c.invalido).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
+        .forEach((c) => {
+          const prev = previos[c.sistema];
+          if (prev && (c.dias || 1) <= 1 && !c.escritoDia) {
+            const hueco = compDiasEntre(prev, c.fecha) - 1;
+            if (hueco > 1) { c.dias = hueco; c.kgDia = c.kgTotal / hueco; }
+          }
+          previos[c.sistema] = c.fecha;
+        });
+    });
     /* Chumaceras/coronas cambiadas: conteo en hallazgos cuyo título
      * lo diga; si no hay registro, se muestra «—», no un cero. */
     let cambiadas = {};
@@ -505,13 +523,34 @@ async function loadCompendio() {
      * de ambos tándems por aplicación (ej. 30+30=60 kg/día;
      * 1 tambo 46K 180 kg ÷ 60 = 3 días). Otros ingenios no
      * comparten almacén entre tarjetas. */
+    /* Periodo que cubre un dato de consumo de captura: si trae
+     * periodo explícito, ese total se divide entre sus días; si es
+     * consumo escrito kg/día y el técnico tardó 3+ días en volver,
+     * esa tasa cubre los días desde el dato anterior del mismo
+     * sistema. Así la semana no suma solo los días de visita. */
+    const compPeriodoCaptura = (b, r, campo) => {
+      const parsed = compParseKg(r); const v = parsed[campo];
+      if (v === null || v === undefined) return null;
+      if ((parsed.diasPeriodo || 1) > 1) {
+        return { dias: parsed.diasPeriodo, kgDia: v / parsed.diasPeriodo };
+      }
+      const prev = dias.filter((x) => x._base === b && x.capture_date < r.capture_date
+          && !/ajuste de cierre/i.test(x.notes || '') && compParseKg(x)[campo] !== null)
+        .map((x) => x.capture_date).sort().pop();
+      const hueco = prev ? compDiasEntre(prev, r.capture_date) - 1 : 1;
+      return { dias: Math.max(1, hueco), kgDia: v };
+    };
     const compPromedioBase = (b) => {
       const sem = dias.filter((r) => r._base === b && r.capture_date >= domingo && r.capture_date <= sabado);
       return compPromedioUltimos7(
-        sem.filter((r) => !/ajuste de cierre/i.test(r.notes || '')).map((r) => { const kg = compParseKg(r);
-          const diasTank = Math.max(0, ...(consumosPorBase[b] || [])
-            .filter((c) => c.fecha === r.capture_date).map((c) => c.dias || 1));
-          return { fecha: r.capture_date, kg, dias: Math.max(kg.diasPeriodo || 1, diasTank) }; }),
+        sem.filter((r) => !/ajuste de cierre/i.test(r.notes || '')).map((r) => {
+          const kg = {}; const diasPorCampo = {};
+          ['chumaceras', 'coronas', 'transmisiones'].forEach((campo) => {
+            const per = compPeriodoCaptura(b, r, campo);
+            if (per) { diasPorCampo[campo] = per.dias; kg[campo] = per.kgDia * per.dias; }
+          });
+          return { fecha: r.capture_date, kg, diasPorCampo };
+        }),
         (consumosPorBase[b] || []).filter((c) => !c.invalido && c.fecha >= domingo && c.fecha <= sabado));
     };
     const compSisBase = (b) => [...dias.filter((r) => r._base === b && r.capture_date <= sabado)]
@@ -554,8 +593,22 @@ async function loadCompendio() {
         return s;
       };
       const esAjuste = (r) => /ajuste de cierre/i.test(r.notes || '');
-      let realSemCh = suma(semana.filter((r) => !esAjuste(r)), 'chumaceras', true);
-      let realSemCor = suma(semana.filter((r) => !esAjuste(r)), 'coronas', true);
+      const realSemanaCaptura = (campo) => {
+        let s = null;
+        dias.filter((r) => r._base === base && !esAjuste(r)).forEach((r) => {
+          const per = compPeriodoCaptura(base, r, campo);
+          if (!per) return;
+          const ini = compSumDias(r.capture_date, -(Math.ceil(per.dias) - 1));
+          const desde = ini > domingo ? ini : domingo;
+          const hasta = r.capture_date < sabado ? r.capture_date : sabado;
+          if (desde > hasta) return;
+          const solape = Math.min(per.dias, compDiasEntre(desde, hasta));
+          if (solape > 0) s = (s || 0) + per.kgDia * solape;
+        });
+        return s;
+      };
+      let realSemCh = realSemanaCaptura('chumaceras');
+      let realSemCor = realSemanaCaptura('coronas');
       let realFechaCh = suma(mios, 'chumaceras'), realFechaCor = suma(mios, 'coronas');
       /* Tank-only (sin captura ese día/sistema): suma a semana y a
        * la fecha; si hay captura, la captura ya trae ese consumo. */
