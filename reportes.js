@@ -453,8 +453,20 @@ function repInventarioDeNota(notas) {
   return { '46K': repNum(m[1]), Viscopren: repNum(m[2]), BR25000: repNum(m[3]) };
 }
 function repObservacionDeNota(notas) {
-  const primera = String(notas || '').split('\n')[0].trim();
-  return /^Registro del día:/i.test(primera) ? '' : primera;
+  /* Kevin (22/12/2026): en comentarios/observaciones del reporte
+   * va SOLO la observación del técnico. Fuera la procedencia y
+   * los datos de carga («FOR-021 ... cargado por Kara...»,
+   * consumo escrito, medidas, inventario, parámetros), que ya
+   * van en sus columnas. Si la nota trae «Observaciones:», se
+   * toma solo lo que sigue; si es pura nota de carga sin
+   * observación, queda en blanco. */
+  const texto = String(notas || '').trim();
+  const m = /observaciones?\s*:\s*/i.exec(texto);
+  if (m) return texto.slice(m.index + m[0].length).trim();
+  const primera = texto.split('\n')[0].trim();
+  if (/^Registro del día:/i.test(primera)) return '';
+  if (/cargado por Kara|consumo escrito|medidas\s*:|inventario\s|par[aá]metro (chumaceras|coronas)\s*:/i.test(primera)) return '';
+  return primera;
 }
 /* Parámetro de lubricación (ciclos/tiempos) guardado en notes al
  * guardar Registro del día: «parámetro chumaceras: ...; parámetro
