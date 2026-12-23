@@ -53,9 +53,13 @@ const PROGRAMA_SEMANAL = {
     chumaceras: { semanas: [237.16], kgDia: 237.2 / 7 },
     coronas: { semanas: [], kgDia: 18 },
   },
-  'tala': {
-    chumaceras: { semanas: [], kgDia: 58.3 },
-    coronas: { semanas: [], kgDia: 29.3 },
+  'tala tandem a': {
+    chumaceras: { semanas: [], kgDia: 35 },
+    coronas: { semanas: [], kgDia: 17.6 },
+  },
+  'tala tandem b': {
+    chumaceras: { semanas: [], kgDia: 23.3 },
+    coronas: { semanas: [], kgDia: 11.7 },
   },
   'san rafael de pucte': {
     chumaceras: { semanas: [547.5], kgDia: 52.5 },
@@ -140,10 +144,13 @@ function compSemanaDeIngenio(primera, fecha) {
 /* Columnas del Compendio del Excel (Tala A+B juntos, como en el
  * archivo) + Pedernales, que no trae columna en el Excel. */
 const COMPENDIO_INGENIOS = [
-  'Plan de San Luis', 'Tres Valles', 'Adolfo López Mateos', 'Tala',
+  'Plan de San Luis', 'Tres Valles', 'Adolfo López Mateos', 'Tala · Tándem A', 'Tala · Tándem B',
   'San Rafael de Pucte', 'Ameca', 'El Mante', 'Pánuco', 'El Naranjo',
   'Santa Rosalía la Chontalpa', 'San Nicolás', 'Pedernales',
 ];
+/* Clave de columna: nombre completo normalizado (Tala A y B
+ * separados, Kevin 23/12/2026). */
+function compClave(nombre) { return normTexto(String(nombre || '').replace(/·/g, ' ')); }
 function compDomingo(iso) {
   const d = new Date(iso + 'T12:00:00Z');
   d.setUTCDate(d.getUTCDate() - d.getUTCDay());
@@ -164,9 +171,10 @@ function compParseKg(c) {
    * tambo, no consumo (Ameca 15/12, el consumo era 12 kg). */
   const mt = /transmisi[oó]n(?:es)?(?:\s+abiertas)?\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg(?!\s*\/)/i.exec(c.notes || '');
   const deNota = (s) => (!s || s === '—') ? null : num(s.replace(',', '.'));
+  const mTot = /consumo total coronas a la fecha\s*([0-9]+(?:[.,][0-9]+)?)\s*L/i.exec(c.notes || '');
   return {
-    chumaceras: num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null),
-    coronas: m ? deNota(m[2]) : null,
+    chumaceras: mTot ? null : (num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null)),
+    coronas: m ? deNota(m[2]) : (mTot ? deNota(mTot[1]) * 0.892 : null),
     transmisiones: (m ? deNota(m[3]) : null) ?? (mt ? deNota(mt[1]) : null),
   };
 }
@@ -234,6 +242,8 @@ function compSistemasKgPorAplicacion(notes, ingenio) {
   }
   suma('chumaceras', num(/trasvase\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
   suma('coronas', num(/(?:^|[,;]\s*)coronas\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
+  const corL = num(/tambo coronas sistema\s*([0-9]+(?:[.,][0-9]+)?)\s*L/i);
+  if (corL !== null && porAp.coronas === null) suma('coronas', corL * 0.892);
   suma('chumaceras', num(/Farval 1(?: y 2)?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
   suma('chumaceras', num(/Farval 2\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
   suma('transmisiones', num(/transmisi[oó]n\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i));
@@ -302,8 +312,8 @@ async function loadCompendio() {
    * la semana en curso aún no tiene consumo y marcaba «sin
    * reporte» (Kevin 20/12/2026). */
   if (fechaEl && !fechaEl.value) fechaEl.value = compSumDias(todayMX(), -7);
-  const domingo = compDomingo((fechaEl && fechaEl.value) || todayMX());
-  const sabado = compSumDias(domingo, 6);
+  let domingo = compDomingo((fechaEl && fechaEl.value) || todayMX());
+  let sabado = compSumDias(domingo, 6);
   const nota = $('compendio-semana-nota');
   if (nota) nota.textContent = `Semana del domingo ${domingo} al sábado ${sabado}. Programa por semana según las hojas «anterior» del semáforo (primeras semanas con asentamiento); semana del ingenio desde su primera captura en la app. A la fecha: suma de incrementos de programa hasta esa semana.`;
   el.innerHTML = '<p class="muted">Cargando…</p>';
@@ -312,22 +322,32 @@ async function loadCompendio() {
     if (!testMode) {
       const { data, error } = await sb.from('captures')
         .select('client_uuid,ingenio_id,capture_date,consumption_day_kg,notes,created_at')
-        .lte('capture_date', sabado).order('created_at', { ascending: true }).limit(5000);
+        .lte('capture_date', todayMX()).order('created_at', { ascending: true }).limit(5000);
       if (error) throw error;
       rows = (data || []).map((c) => ({ ...c, ingenio: ingenioNombrePorId(c.ingenio_id), hora: c.created_at }));
     }
-    const locales = registrosLocales().filter((r) => r.capture_date && r.capture_date <= sabado)
+    const locales = registrosLocales().filter((r) => r.capture_date && r.capture_date <= todayMX())
       .map((r) => ({ ...r, hora: r.guardadoAt || null }));
     const porUuid = new Map();
     [...rows, ...locales].forEach((r) => porUuid.set(r.client_uuid || `${r.ingenio}|${r.capture_date}|${r.hora}`, r));
-    /* Último registro por ingenio y día (Tala A+B se suman como un
-     * solo ingenio, igual que la columna Tala del Excel). */
+    /* Si hay capturas en la semana en curso y Kevin no eligió
+     * semana, abrir en esa semana para que se vean (El Naranjo
+     * 22/12/2026 no aparecía en la última completa). */
+    if (fechaEl && !fechaEl.dataset.tocada) {
+      const ultima = [...porUuid.values()].map((r) => r.capture_date).filter(Boolean).sort().pop();
+      if (ultima && ultima > sabado) {
+        domingo = compDomingo(ultima); sabado = compSumDias(domingo, 6);
+        fechaEl.value = domingo;
+        if (nota) nota.textContent = `Semana del domingo ${domingo} al sábado ${sabado} (con los registros más recientes). Programa por semana según el semáforo; semana del ingenio desde su primera captura en la app.`;
+      }
+    }
+    /* Último registro por ingenio y día; Tala A y B separados. */
     const porIngDia = new Map();
     [...porUuid.values()].sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')))
       .forEach((r) => {
         if (!r.ingenio || !r.capture_date) return;
-        const base = normTexto(String(r.ingenio).split('·')[0]);
-        porIngDia.set(`${base}|${normTexto(r.ingenio)}|${r.capture_date}`, { ...r, _base: base });
+        const base = compClave(r.ingenio);
+        porIngDia.set(`${base}|${r.capture_date}`, { ...r, _base: base });
       });
     const dias = [...porIngDia.values()];
     /* Consumo del día (tank_logs) de la semana elegida, para el
@@ -350,7 +370,7 @@ async function loadCompendio() {
           kgDia = Math.round((Number(t.consumption_kg) / (horas / 24)) * 10) / 10;
         }
         if (kgDia === null || isNaN(kgDia)) return;
-        const base = normTexto(String(ingenioNombre).split('·')[0]);
+        const base = compClave(ingenioNombre);
         (consumosPorBase[base] = consumosPorBase[base] || [])
           .push({ fecha, sistema, kgDia });
       };
@@ -383,7 +403,7 @@ async function loadCompendio() {
       anoms.forEach((a) => {
         const f = (a.anomaly_date || String(a.created_at || '').slice(0, 10));
         if (!f || f > sabado || !a.ingenio) return;
-        const base = normTexto(String(a.ingenio).split('·')[0]);
+        const base = compClave(a.ingenio);
         const t = normTexto(a.title || '');
         cambiadas[base] = cambiadas[base] || { chumaceras: 0, coronas: 0, hay: false };
         if (/chumacera/.test(t) && /cambiad|reemplaz|sustitu/.test(t)) { cambiadas[base].chumaceras++; cambiadas[base].hay = true; }
@@ -392,9 +412,9 @@ async function loadCompendio() {
     } catch (e) { cambiadas = {}; }
     const fmt = (v) => v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10} kg`;
     const tarjetas = COMPENDIO_INGENIOS.map((nombre) => {
-      const base = normTexto(nombre);
+      const base = compClave(nombre);
       const prog = PROGRAMA_SEMANAL[base];
-      const mios = dias.filter((r) => r._base === base);
+      const mios = dias.filter((r) => r._base === base && r.capture_date <= sabado);
       const semana = mios.filter((r) => r.capture_date >= domingo && r.capture_date <= sabado);
       const suma = (lista, campo) => {
         let s = null;
@@ -549,11 +569,11 @@ async function loadCompendio() {
 }
 document.addEventListener('DOMContentLoaded', () => {
   const f = $('compendio-semana');
-  if (f) f.addEventListener('change', loadCompendio);
+  if (f) f.addEventListener('change', () => { f.dataset.tocada = '1'; loadCompendio(); });
   const prev = $('compendio-prev'), next = $('compendio-next');
   const mover = (n) => {
     const el = $('compendio-semana'); if (!el) return;
-    el.value = compSumDias(compDomingo(el.value || todayMX()), n);
+    el.dataset.tocada = '1'; el.value = compSumDias(compDomingo(el.value || todayMX()), n);
     loadCompendio();
   };
   if (prev) prev.addEventListener('click', () => mover(-7));
