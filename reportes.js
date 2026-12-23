@@ -589,6 +589,73 @@ function repExtenderMergesYCF023(xml, nDias, molinos) {
   }
   return salida;
 }
+
+/* Delineado FOR-023 aprobado por Kevin 23/12/2026: mismo estilo,
+ * contorno exterior y separadores por pareja en azul marino medio,
+ * líneas internas delgadas. Se clonan los xf existentes cambiando
+ * solo borderId, para no tocar fuentes/rellenos/alineación. */
+function repDelineado023(archivos, filas023, dias, molinos) {
+  const dec = new TextDecoder(); const enc = new TextEncoder();
+  let styles = dec.decode(archivos.get('xl/styles.xml'));
+  const bordersMatch = /<borders count="(\d+)">([\s\S]*?)<\/borders>/.exec(styles);
+  const xfsMatch = /<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/.exec(styles);
+  if (!bordersMatch || !xfsMatch) return;
+  let nBorders = Number(bordersMatch[1]);
+  const xfs = [...xfsMatch[2].matchAll(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g)].map((m) => m[0]);
+  const bordeCache = new Map(); const nuevosBordes = [];
+  const lado = (nombre, tipo) => tipo
+    ? `<${nombre} style="${tipo}"><color rgb="FF${tipo === 'medium' ? '1F4E78' : 'B4C6D8'}"/></${nombre}>`
+    : `<${nombre}/>`;
+  const bordeId = (l, r, t, b) => {
+    const clave = [l, r, t, b].join('|');
+    if (!bordeCache.has(clave)) {
+      bordeCache.set(clave, nBorders++);
+      nuevosBordes.push(`<border>${lado('left', l)}${lado('right', r)}${lado('top', t)}${lado('bottom', b)}<diagonal/></border>`);
+    }
+    return bordeCache.get(clave);
+  };
+  const xfCache = new Map(); const nuevosXfs = [];
+  const estiloConBorde = (sOriginal, bid) => {
+    const base = Number(sOriginal) || 0;
+    const clave = `${base}|${bid}`;
+    if (!xfCache.has(clave)) {
+      let xf = xfs[base] || xfs[0];
+      xf = /borderId="\d+"/.test(xf)
+        ? xf.replace(/borderId="\d+"/, `borderId="${bid}"`)
+        : xf.replace(/<xf\b/, `<xf borderId="${bid}"`);
+      xf = /applyBorder="[^"]*"/.test(xf)
+        ? xf.replace(/applyBorder="[^"]*"/, 'applyBorder="1"')
+        : xf.replace(/<xf\b/, '<xf applyBorder="1"');
+      xfCache.set(clave, xfs.length + nuevosXfs.length);
+      nuevosXfs.push(xf);
+    }
+    return String(xfCache.get(clave));
+  };
+  const izquierdaFuerte = new Set(['A','B','C','D','F','H','J','L','N','O','R','S','T','U','V','W','X','Y','Z','AA']);
+  const derechaFuerte = new Set(['A','B','C','E','G','I','K','M','N','Q','R','S','T','U','V','W','X','Y','Z','AI']);
+  const aplicarFila = (r, esPrimera, esUltima) => {
+    const fila = filas023.get(r); if (!fila) return;
+    fila.celdas.forEach((celda, col) => {
+      const bid = bordeId(
+        izquierdaFuerte.has(col) ? 'medium' : 'thin',
+        derechaFuerte.has(col) ? 'medium' : 'thin',
+        esPrimera ? 'medium' : 'thin',
+        esUltima ? 'medium' : 'thin');
+      celda.s = estiloConBorde(celda.s, bid);
+    });
+  };
+  aplicarFila(1, true, true);
+  const alto = molinos + 1;
+  dias.forEach((dia, i) => {
+    const base = 2 + i * alto;
+    for (let k = 0; k < molinos; k++) aplicarFila(base + k, k === 0, k === molinos - 1);
+  });
+  styles = styles.replace(/<borders count="\d+">([\s\S]*?)<\/borders>/,
+    `<borders count="${nBorders}">$1${nuevosBordes.join('')}</borders>`);
+  styles = styles.replace(/<cellXfs count="\d+">([\s\S]*?)<\/cellXfs>/,
+    `<cellXfs count="${xfs.length + nuevosXfs.length}">$1${nuevosXfs.join('')}</cellXfs>`);
+  archivos.set('xl/styles.xml', enc.encode(styles));
+}
 async function repGenerar023(plantilla, datos) {
   const archivos = await repZipLeer(plantilla);
   const dec = new TextDecoder(); const enc = new TextEncoder();
@@ -671,6 +738,7 @@ async function repGenerar023(plantilla, datos) {
       celdas: new Map([...separador.celdas].map(([col, celda]) => [col, { ...celda }])),
     });
   }
+  repDelineado023(archivos, filas023, dias, molinos023);
   const porDia = repUltimaPorDia(capsTodas);
   dias.forEach((dia, i) => {
     const base = 2 + i * altoBloque023;
