@@ -923,7 +923,21 @@ async function repGenerar024(plantilla, datos) {
       if (ss[idx] !== undefined) poner(1, col, ss[idx]);
     }
   });
-  const hallazgos = [...datos.anomalies].sort((a, b) =>
+  /* FOR-024 (Kevin 21/12/2026): solo contaminación, problemas
+   * mecánicos o mal funcionamientos críticos; nunca lubricación
+   * manual ni notas menores. En entradas mixtas se conserva el
+   * problema mayor y se omite la mención manual al imprimir. */
+  const esManual024 = (a) => /lubricaci[oó]n manual|se lubric[oó] manual|manual(?:mente)?\s+(?:chumacera|corona)/i
+    .test(`${a.title || ''} ${a.description || ''}`);
+  const esMayor024 = (a) => /contaminaci[oó]n|mec[aá]nic|cr[ií]tic|tapad|obstruid|roto|rota|fuga|desgaste|calentamiento|golpeteo|vibraci[oó]n|sin lubricaci[oó]n|no lubrica|enfriamiento|deficiencia|falla|da[ñn]o|fisura|deformaci[oó]n|holgura|backlash|brincoteo/i
+    .test(`${a.title || ''} ${a.description || ''}`);
+  const hallazgos = [...datos.anomalies]
+    .filter((a) => esMayor024(a) || !esManual024(a))
+    .filter((a) => !(esManual024(a) && !esMayor024(a)))
+    .map((a) => esManual024(a) && esMayor024(a)
+      ? { ...a, description: String(a.description || '').replace(/[^.]*lubricaci[oó]n manual[^.]*\.?/gi, '').trim() }
+      : a)
+    .sort((a, b) =>
     String(a.anomaly_date || '').localeCompare(String(b.anomaly_date || '')) ||
     String(a.created_at || '').localeCompare(String(b.created_at || '')));
   /* Bloque de 3 filas por hallazgo, como la plantilla. Si hay más
@@ -1330,15 +1344,15 @@ async function repGenerar025(plantilla, datos) {
     [/^Zafra:/, `Zafra:      ${datos.zafraCorta}`],
     [/de \d{4}\s*$/, `${datos.ingenio}, ${fechaTxt}`],
     [/^APLICACIÓN DE LUBRICANTE/, `APLICACIÓN DE LUBRICANTE ${aplicacionTxt} DE TANDEM DE MOLINOS.`],
-    [/^Ingenio .*zafra/i, `Ingenio ${datos.ingenio} zafra ${datos.zafra}. Semana del ${datos.semana.domingo} al ${datos.semana.sabado} (semana ${datos.numeroSemana || '—'}), ${diasConReporte} día(s) con reporte en la app.`],
+    [/^Ingenio .*zafra/i, `Ingenio ${datos.ingenio} zafra ${datos.zafra}. Semana del ${datos.semana.domingo} al ${datos.semana.sabado} (semana ${datos.numeroSemana || '—'}), ${diasConReporte} día(s) con reporte.`],
     [/^Semana \d+ acumulada/, `Semana ${datos.numeroSemana || '—'} (${diasConReporte} días con reporte): chumaceras ${totalTxt(totCh, 'chumaceras')}; coronas ${totalTxt(totCo, 'coronas')}${textoParamBR}.`],
     [/^Semana \d+ acumulada/, ''], // semanas acumuladas viejas de la plantilla: fuera
     [/^- Entradas a almacen/, datos.inventario
       ? `- Existencia en almacén al último reporte: ${Object.entries(datos.inventario).filter(([, v]) => v != null).map(([k, v]) => repEsBR(k)
           ? `${nombreLub(k)} ${v} tambos (${Math.round(v * REP_LITROS_TAMBO_BR * 10) / 10} litros)`
           : `${nombreLub(k)} ${v} tambos`).join(', ')}.`
-      : '- Existencia en almacén: sin inventario registrado en la app esta semana.'],
-    [/^- Retiros de almacen/, `- Consumo de la semana: chumaceras ${totCh === null ? 'sin datos' : repFmtVisible(totCh, lub.chumaceras)}, coronas ${totCo === null ? 'sin datos' : repFmtVisible(totCo, lub.coronas)} (dato cotejado de la app).`],
+      : '- Existencia en almacén: sin inventario registrado esta semana.'],
+    [/^- Retiros de almacen/, `- Consumo de la semana: chumaceras ${totCh === null ? 'sin datos' : repFmtVisible(totCh, lub.chumaceras)}, coronas ${totCo === null ? 'sin datos' : repFmtVisible(totCo, lub.coronas)}.`],
     [/^- Actualmente se usa/, `- Actualmente se usa ${usoTxt}.`],
     [/^Existencia de lubricante en sistemas/, `Existencia de lubricante en sistemas al ${datos.semana.sabado}:`],
     [/^46k: en tambo de coronas:/i, lineaExistSistemas],
@@ -1352,7 +1366,7 @@ async function repGenerar025(plantilla, datos) {
     [/^- Archivo de temperaturas/, '- Archivo de temperaturas con comentarios diarios se anexa en tabla de excel (FOR-023 de la semana).'],
     [/^- El \d+\/\d+ se registró/, datos.tempMaxima
       ? `- Temperatura máxima de la semana: ${datos.tempMaxima} °C.`
-      : '- Sin temperaturas registradas en la app esta semana.'],
+      : '- Sin temperaturas registradas esta semana.'],
   ];
   /* Las líneas «Semana N acumulada» de la plantilla son varias: solo
    * la primera se sustituye por la semana actual; las demás se vacían
@@ -1381,7 +1395,7 @@ async function repGenerar025(plantilla, datos) {
    * abiertos), reutilizando el formato del primer párrafo de obs. */
   const obsNuevas = datos.observaciones.length
     ? datos.observaciones.map((obs) => repTextoUnidadVisible(obs, lub))
-    : ['Sin observaciones registradas en la app esta semana.'];
+    : ['Sin observaciones registradas esta semana.'];
   doc = doc.replace(/(OBSERVACIONES:[\s\S]*?<\/w:p>)([\s\S]*?)(<w:p\b[^>]*>(?:(?!<w:p\b)[\s\S])*?GRAFICAS DE CONSUMOS)/,
     (todo, cabecera, bloque, graficas) => {
       const plantillaP = (/<w:p\b[^>]*>[\s\S]*?<\/w:p>/.exec(bloque) || ['<w:p><w:r><w:t></w:t></w:r></w:p>'])[0];
@@ -1530,16 +1544,27 @@ async function repDatosIngenio(ingenioKeySel, semana, conFotos024) {
       .filter((t) => !ingId || !t.ingenio_id || t.ingenio_id === ingId)
       .forEach(agregarTankLog);
   } else {
-    const q = (tabla, cols) => sb.from(tabla).select(cols)
-      .eq('ingenio_id', ingId).limit(5000);
+    /* Paginación (v83): sin truncar en 5000 filas. */
+    const q = async (tabla, cols) => {
+      const filas = []; const paso = 1000;
+      for (let desde = 0; ; desde += paso) {
+        const { data, error } = await sb.from(tabla).select(cols)
+          .eq('ingenio_id', ingId).order('created_at', { ascending: true })
+          .range(desde, desde + paso - 1);
+        if (error) throw error;
+        filas.push(...(data || []));
+        if (!data || data.length < paso) break;
+      }
+      return filas;
+    };
     const [rc, rt, ra, rk] = await Promise.all([
       q('captures', 'client_uuid,capture_date,technician_name,consumption_day_kg,notes,farval_pump,work_cycles,rest_minutes,created_at,ingenio_id'),
       q('temperature_readings', 'capture_date,molino,position,side,temperature_c,created_at,ingenio_id'),
       q('anomalies', 'id,client_uuid,title,description,status,anomaly_date,responsible,closure_date,closure_notes,created_at,ingenio_id,photo_path,closure_photo_path'),
       q('tank_logs', 'client_uuid,log_date,circuit,consumption_24h_kg,consumption_kg,hours_measured,created_at,ingenio_id'),
     ]);
-    captures = rc.data || []; temperatures = rt.data || []; anomalies = ra.data || [];
-    (rk.data || []).forEach(agregarTankLog);
+    captures = rc || []; temperatures = rt || []; anomalies = ra || [];
+    (rk || []).forEach(agregarTankLog);
     // Pendientes locales del mismo ingenio que aún no suben.
     const uuids = new Set(captures.map((c) => c.client_uuid));
     captures = captures.concat(localesCaps.filter((c) => !uuids.has(c.client_uuid)));
@@ -1615,10 +1640,9 @@ async function repDatosIngenio(ingenioKeySel, semana, conFotos024) {
     const obs = cap ? repObservacionDeNota(cap.notes) : '';
     return obs ? [`${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)} ${obs}`] : [];
   });
-  const abiertas = anomalies.filter((a) => a.status !== 'cerrada');
-  if (abiertas.length) {
-    observaciones.push(`Hallazgos abiertos: ${abiertas.length} (detalle en FOR-024).`);
-  }
+  /* Kevin (22/12/2026): el reporte debe parecer hecho por el
+   * técnico, sin rastros de la app; en observaciones va solo la
+   * observación del técnico, sin resumen generado de hallazgos. */
   /* Tambos por semana para la gráfica: semanas domingo–sábado
    * desde el primer dato del ingenio (captura o tank_log) hasta
    * la semana elegida; índice 0 = Pruebas (0, como la plantilla).

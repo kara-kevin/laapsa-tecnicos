@@ -306,7 +306,7 @@ async function pintarUsuariosNivel3() {
         <strong>${esc(u.nombre)}</strong> <span class="badge ${nivel >= 3 ? 'ok' : ''}">Nivel ${nivel}${nivel >= 3 ? ' · Administrador' : ' · Técnico'}</span>
         <div class="muted small">${esc(u.correo)}</div>
         <div>Contraseña: ${copia && copia.password
-          ? `<strong>${esc(copia.password)}</strong>`
+          ? `<strong data-pass-oculta="${esc(copia.password)}">••••••••</strong> <button class="btn btn-ghost" type="button" data-ver-pass>Mostrar</button>`
           : '<span class="muted">sin registro todavía: se guarda cuando confirme su contraseña al abrir la app, inicie sesión o le cambies la contraseña</span>'}</div>
         <button class="btn btn-ghost" type="button" data-cambiar-pass="${esc(u.correo)}" data-nombre="${esc(u.nombre)}">Cambiar contraseña</button>
       </div>`;
@@ -319,6 +319,13 @@ async function pintarUsuariosNivel3() {
     resolverSolicitud(b.dataset.rechazar, false).catch((e) => showErr(e.message || e))));
   lista.querySelectorAll('[data-revocar]').forEach((b) => b.addEventListener('click', () =>
     revocarGrant(b.dataset.revocar).catch((e) => showErr(e.message || e))));
+  lista.querySelectorAll('[data-ver-pass]').forEach((b) => b.addEventListener('click', () => {
+    const el = b.parentElement.querySelector('[data-pass-oculta]');
+    if (!el) return;
+    const oculta = el.textContent.includes('•');
+    el.textContent = oculta ? el.dataset.passOculta : '••••••••';
+    b.textContent = oculta ? 'Ocultar' : 'Mostrar';
+  }));
   lista.querySelectorAll('[data-cambiar-pass]').forEach((b) => b.addEventListener('click', () =>
     cambiarPasswordUsuario(b.dataset.cambiarPass, b.dataset.nombre).catch((e) => showErr(e.message || e))));
 }

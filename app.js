@@ -115,9 +115,10 @@ function fmtKgDiaVisible(kgDia, lubricante, decimales = 1) {
 }
 const PUMPS_DEFAULT = ['Bomba 1', 'Bomba 2'];
 const PUMPS_PANUCO = ['Bomba para molinos 1 y 2', 'Bomba para molinos 3, 4 y 5', 'Bomba auxiliar 1', 'Bomba auxiliar 2'];
-// Temperaturas en TODOS los ingenios (Kevin, 15/12/2026): cada ingenio
-// captura según su número de molinos (Tala A y B como opciones del selector Ingenio). No hay
-// ingenios sin temperaturas.
+// Temperaturas en todos los ingenios excepto El Naranjo (Kevin
+// 23/12/2026: solo lubrica coronas, no se toman temperaturas).
+const INGENIOS_SIN_TEMPERATURAS = ['El Naranjo'];
+function ingenioSinTemperaturas(nombre) { return INGENIOS_SIN_TEMPERATURAS.some((n) => normTexto(n) === normTexto(nombre || '')); }
 function ingenioKey(i) { return i.tandem ? `${i.name} · Tándem ${i.tandem}` : i.name; }
 /* La BD guarda los nombres SIN acentos ('Panuco', 'Adolfo Lopez Mateos',
  * 'Santa Rosalia la Chontalpa', 'San Nicolas') y la app los muestra CON
@@ -860,12 +861,17 @@ function buildTempGrid() {
   wrap.dataset.ingenio = ing ? ingenioKey(ing) : '';
   const note = $('reg-temp-note');
   if (!ing) { note.textContent = 'Elige un ingenio para ver sus chumaceras.'; return; }
+  if (ingenioSinTemperaturas(ing.name)) {
+    note.textContent = `${ingenioKey(ing)}: solo coronas, no se toman temperaturas.`;
+    wrap.innerHTML = '<p class="muted small">Sin temperaturas en este ingenio.</p>';
+    return;
+  }
   const n = ing.molinos;
   const ladoInicio = tempLadoInicio();
   const otroLado = ladoInicio === 'Libre' ? 'Cople' : 'Libre';
   const sel = $('reg-temp-lado-inicio');
   if (sel) sel.value = ladoInicio;
-  note.textContent = `${ingenioKey(ing)}: ${n} molinos · temperaturas en todos los ingenios · empiezas por el lado ${ladoInicio.toLowerCase()} (molino 1 → ${n}) y regresas por el lado ${otroLado.toLowerCase()} (molino ${n} → 1).`;
+  note.textContent = `${ingenioKey(ing)}: ${n} molinos · temperaturas del tándem · empiezas por el lado ${ladoInicio.toLowerCase()} (molino 1 → ${n}) y regresas por el lado ${otroLado.toLowerCase()} (molino ${n} → 1).`;
   /* Ameca: las Donelly no se lubrican con grasa LAAPSA, no se les
    * solicita temperatura (Kevin, 20/12/2026). */
   const posiciones = ing.name === 'Ameca'
@@ -2573,6 +2579,18 @@ async function doCheckin(type) {
   if (!tech) { showErr('Elige el técnico que checa.'); return; }
   const ingenio = $('chk-ingenio') ? $('chk-ingenio').value : '';
   if (!ingenio) { showErr('Elige el ingenio que visitas.'); return; }
+  /* Aviso Checador (v83): técnico con varios ingenios asignados o
+   * ingenio distinto al asignado debe confirmar, para que la
+   * entrada no quede en el primero por descuido. */
+  try {
+    const idc = (typeof identidadGuardada === 'function') ? identidadGuardada() : null;
+    const asig = idc && typeof ASIGNACIONES !== 'undefined' ? ASIGNACIONES[idc.correo] : null;
+    if (asig && asig.ingenios && asig.ingenios.length) {
+      const esAsignado = asig.ingenios.some((n) => normTexto(n) === normTexto(ingenio));
+      if ((!esAsignado || asig.ingenios.length > 1) &&
+          !confirm(`Vas a checar ${type} en ${ingenio}. Tus ingenios asignados: ${asig.ingenios.join(', ')}. ¿Es correcto el ingenio que visitas hoy?`)) return;
+    }
+  } catch (e) { /* sin identidad: sigue */ }
   const st = $('chk-status'); st.classList.remove('hidden'); st.textContent = 'Obteniendo GPS…';
   let gps;
   try { gps = await getGPS(); } catch (e) { st.textContent = e.message; return; }

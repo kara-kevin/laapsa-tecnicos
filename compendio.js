@@ -132,9 +132,16 @@ function compParametroKgDia(ingenio, sistema, semanaNum) {
   }
   return p.kgDia;
 }
-/* Semana del ingenio (1-based) en una fecha, desde su primera
- * captura en la app: semana 1 = semana domingo-sábado de esa
- * captura. null si no hay primera captura o la fecha es anterior. */
+/* Inicio de zafra conocido (Kevin): la semana de programa se
+ * cuenta desde ahí, no desde la primera captura en la app. */
+const INICIO_ZAFRA = {
+  'panuco': '2026-11-16', 'plan de san luis': '2026-12-05',
+  'tres valles': '2026-11-20', 'tala tandem a': '2026-12-04',
+  'tala tandem b': '2026-12-04', 'el naranjo': '2026-11-27',
+};
+/* Semana del ingenio (1-based): semana 1 = semana domingo-sábado
+ * del inicio de zafra conocido o, si no se conoce, de la primera
+ * captura. null si no hay base o la fecha es anterior. */
 function compSemanaDeIngenio(primera, fecha) {
   if (!primera || !fecha) return null;
   const n = Math.round((new Date(compDomingo(fecha) + 'T12:00:00Z')
@@ -172,6 +179,9 @@ function compParseKg(c) {
   const mt = /transmisi[oó]n(?:es)?(?:\s+abiertas)?\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg(?!\s*\/)/i.exec(c.notes || '');
   const deNota = (s) => (!s || s === '—') ? null : num(s.replace(',', '.'));
   const mTot = /consumo total coronas a la fecha\s*([0-9]+(?:[.,][0-9]+)?)\s*L/i.exec(c.notes || '');
+  const mTotKg = /consumo total (chumaceras|coronas)(?:\s+a la fecha)?\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?)\s*kg/i.exec(c.notes || '');
+  const notaSinParsear = !m && !mTot && !mTotKg && /consumo/i.test(c.notes || '')
+    && c.consumption_day_kg == null;
   /* Consumo TOTAL de varios días (ej. El Naranjo 470 L en 22 días,
    * Kevin 23/12/2026): guardar el periodo para promediar por día
    * en TODOS los ingenios, no tratar el total como un día. */
@@ -182,8 +192,11 @@ function compParseKg(c) {
     : (mHoras ? parseFloat(mHoras[1].replace(',', '.')) / 24 : 1);
   return {
     diasPeriodo: diasPeriodo > 0 ? diasPeriodo : 1,
-    chumaceras: mTot ? null : (num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null)),
-    coronas: m ? deNota(m[2]) : (mTot ? deNota(mTot[1]) * 0.892 : null),
+    chumaceras: mTot ? null : (num(c.consumption_day_kg) ?? (m ? deNota(m[1])
+      : (mTotKg && /chumaceras/i.test(mTotKg[1]) ? deNota(mTotKg[2]) : null))),
+    coronas: m ? deNota(m[2]) : (mTot ? deNota(mTot[1]) * 0.892
+      : (mTotKg && /coronas/i.test(mTotKg[1]) ? deNota(mTotKg[2]) : null)),
+    notaSinParsear,
     transmisiones: (m ? deNota(m[3]) : null) ?? (mt ? deNota(mt[1]) : null),
   };
 }
@@ -315,6 +328,17 @@ function compEntradasKg(c) {
   if (!m) return null;
   return parseFloat(m[1]) * 180 + parseFloat(m[2]) * 190 + parseFloat(m[3]) * 178.4;
 }
+/* Paginación Supabase (v83): sin límite silencioso de 5000. */
+async function compTraerTodo(consulta) {
+  const filas = []; const paso = 1000;
+  for (let desde = 0; ; desde += paso) {
+    const { data, error } = await consulta().range(desde, desde + paso - 1);
+    if (error) throw error;
+    filas.push(...(data || []));
+    if (!data || data.length < paso) break;
+  }
+  return filas;
+}
 async function loadCompendio() {
   const el = $('compendio-out');
   if (!el) return;
@@ -329,15 +353,14 @@ async function loadCompendio() {
   let domingo = compDomingo((fechaEl && fechaEl.value) || todayMX());
   let sabado = compSumDias(domingo, 6);
   const nota = $('compendio-semana-nota');
-  if (nota) nota.textContent = `Semana del domingo ${domingo} al sábado ${sabado}. Programa por semana según las hojas «anterior» del semáforo (primeras semanas con asentamiento); semana del ingenio desde su primera captura en la app. A la fecha: suma de incrementos de programa hasta esa semana.`;
+  if (nota) nota.textContent = `Semana del domingo ${domingo} al sábado ${sabado}. Programa por semana según las hojas «anterior» del semáforo (primeras semanas con asentamiento); semana del ingenio desde su inicio de zafra conocido. A la fecha: suma de incrementos de programa hasta esa semana.`;
   el.innerHTML = '<p class="muted">Cargando…</p>';
   try {
     let rows = [];
     if (!testMode) {
-      const { data, error } = await sb.from('captures')
+      const data = await compTraerTodo(() => sb.from('captures')
         .select('client_uuid,ingenio_id,capture_date,consumption_day_kg,notes,created_at')
-        .lte('capture_date', todayMX()).order('created_at', { ascending: true }).limit(5000);
-      if (error) throw error;
+        .lte('capture_date', todayMX()).order('created_at', { ascending: true }));
       rows = (data || []).map((c) => ({ ...c, ingenio: ingenioNombrePorId(c.ingenio_id), hora: c.created_at }));
     }
     const locales = registrosLocales().filter((r) => r.capture_date && r.capture_date <= todayMX())
@@ -352,7 +375,7 @@ async function loadCompendio() {
       if (ultima && ultima > sabado) {
         domingo = compDomingo(ultima); sabado = compSumDias(domingo, 6);
         fechaEl.value = domingo;
-        if (nota) nota.textContent = `Semana del domingo ${domingo} al sábado ${sabado} (con los registros más recientes). Programa por semana según el semáforo; semana del ingenio desde su primera captura en la app.`;
+        if (nota) nota.textContent = `Semana del domingo ${domingo} al sábado ${sabado} (con los registros más recientes). Programa por semana según el semáforo; semana del ingenio desde su inicio de zafra conocido.`;
       }
     }
     /* Último registro por ingenio y día; Tala A y B separados. */
@@ -393,10 +416,10 @@ async function loadCompendio() {
           .push({ fecha, sistema, kgDia, dias: Math.max(1, horas / 24) });
       };
       if (!testMode) {
-        const { data: tanks } = await sb.from('tank_logs')
+        const tanks = await compTraerTodo(() => sb.from('tank_logs')
           .select('client_uuid,ingenio_id,log_date,circuit,consumption_24h_kg,consumption_kg,hours_measured,created_at')
           .gte('log_date', domingo).lte('log_date', sabado)
-          .order('created_at', { ascending: true }).limit(5000);
+          .order('created_at', { ascending: true }));
         (tanks || []).forEach((t) => agregarTank(t, ingenioNombrePorId(t.ingenio_id)));
       }
       for (const it of await localRows('tank_logs')) {
@@ -410,8 +433,8 @@ async function loadCompendio() {
     try {
       let anoms = [];
       if (!testMode) {
-        const { data } = await sb.from('anomalies')
-          .select('title,anomaly_date,ingenio_id,created_at').limit(1000);
+        const data = await compTraerTodo(() => sb.from('anomalies')
+          .select('title,anomaly_date,ingenio_id,created_at'));
         anoms = (data || []).map((a) => ({ ...a, ingenio: ingenioNombrePorId(a.ingenio_id) }));
       }
       for (const it of await localRows('anomalies')) {
@@ -448,8 +471,9 @@ async function loadCompendio() {
       const realFechaCh = suma(mios, 'chumaceras'), realFechaCor = suma(mios, 'coronas');
       const primera = mios.length ? mios.map((r) => compSumDias(r.capture_date, -(Math.ceil(compParseKg(r).diasPeriodo || 1) - 1))).sort()[0] : null;
       const diasFecha = primera ? compDiasEntre(primera, sabado) : null;
-      /* Semana del ingenio desde su primera captura en la app. */
-      const semanaNum = compSemanaDeIngenio(primera, domingo);
+      /* Semana del ingenio desde inicio de zafra conocido. */
+      const inicioZafra = INICIO_ZAFRA[base] || primera;
+      const semanaNum = compSemanaDeIngenio(inicioZafra, domingo);
       const progSemCh = compProgramaSemana(prog, 'chumaceras', semanaNum);
       const progSemCor = compProgramaSemana(prog, 'coronas', semanaNum);
       const progFechaCh = compProgramaFecha(prog, 'chumaceras', semanaNum);
@@ -574,7 +598,10 @@ async function loadCompendio() {
         ${fila('Consumo chumaceras a la fecha', progFechaCh, realFechaCh, lubsIng.chumaceras)}
         ${fila('Consumo coronas semana', progSemCor, realSemCor, lubsIng.coronas)}
         ${fila('Consumo coronas a la fecha', progFechaCor, realFechaCor, lubsIng.coronas)}
-        <tr><td>Diferencia global de consumo</td><td colspan="2"><span class="estado-circulo ${semaforo}"></span> <strong>${esc(difTxt)}</strong></td></tr>
+        ${base === 'ameca' ? `<tr><td>Diferencia chumaceras (46K)</td><td colspan="2"><strong>${realFechaCh === null || progFechaCh === null ? 'sin programa o sin reporte' : `${fmt1(realFechaCh - progFechaCh)} kg`}</strong></td></tr>
+        <tr><td>Diferencia coronas (BR25000)</td><td colspan="2"><strong>${realFechaCor === null || progFechaCor === null ? 'sin programa o sin reporte' : `${fmt1((realFechaCor - progFechaCor) / 0.892)} litros`}</strong></td></tr>`
+        : `<tr><td>Diferencia global de consumo</td><td colspan="2"><span class="estado-circulo ${semaforo}"></span> <strong>${esc(difTxt)}</strong></td></tr>`}
+        ${mios.some((r) => compParseKg(r).notaSinParsear) ? '<tr><td colspan="3"><span class="muted small">⚠ Hay nota(s) de consumo que no se pudieron leer; revisar captura.</span></td></tr>' : ''}
         <tr><td>Chumaceras cambiadas a la fecha</td><td colspan="2"><strong>${camb && camb.hay ? camb.chumaceras : '—'}</strong></td></tr>
         <tr><td>Coronas cambiadas a la fecha</td><td colspan="2"><strong>${camb && camb.hay ? camb.coronas : '—'}</strong></td></tr>
         <tr><td>Existencia 46K</td><td colspan="2"><strong>${inv && inv['46K'] !== null ? inv['46K'] + ' tambos' : '—'}</strong></td></tr>
