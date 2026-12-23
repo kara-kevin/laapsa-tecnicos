@@ -708,12 +708,12 @@ async function loadCompendio() {
         const existencia = tambos === null || tambos === undefined
           ? `Existencia ${nombreLub}: sin registrar`
           : `Existencia ${nombreLub}: ${tambos} tambos / ${fmtAp(ds[0].kgAlmacenTotal, lub)} en almacén` +
-            (esTala ? ' (almacén compartido Tala A+B)' : '') +
+            (esTala ? ' (almacén compartido Tala A+B)' : apps.length > 1 ? ` (almacén compartido ${apps.map((a) => a.nombre.toLowerCase()).join(' + ')})` : '') +
             (haySistemas ? ` + ${fmtAp(kgSistemas, lub)} en sistemas` : '');
         const consumo = esTala && apps.length === 1
           ? `${apps[0].nombre} A+B consumen ${fmt1(enUnidad(promTotal, lub))} ${unidadDe(lub)}/día (A ${ds[0].promA ? fmt1(enUnidad(ds[0].promA.kgDia, lub)) : '—'} + B ${ds[0].promB ? fmt1(enUnidad(ds[0].promB.kgDia, lub)) : '—'})`
           : apps.length > 1
-          ? `${apps.map((a) => a.nombre).join(' + ')} consumen ${fmt1(enUnidad(promTotal, lub))} ${unidadDe(lub)}/día en total`
+          ? `${apps.map((a) => a.nombre).join(' + ')} consumen ${fmt1(enUnidad(promTotal, lub))} ${unidadDe(lub)}/día en total (${ds.map((d) => `${d.ap.nombre} ${d.prom ? fmt1(enUnidad(d.prom.kgDia, lub)) : '—'}`).join(' + ')})`
           : `${apps[0].nombre} consume ${ds[0].prom ? fmt1(enUnidad(ds[0].prom.kgDia, lub)) : '—'} ${unidadDe(lub)}/día`;
         const cuenta = (kgStock !== null && promTotal > 0)
           ? `cuenta: ${fmtAp(kgStock, lub)} ÷ ${fmt1(enUnidad(promTotal, lub))} ${unidadDe(lub)}/día = ${fmt1(dias)} días` : 'cuenta: —';
