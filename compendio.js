@@ -172,7 +172,16 @@ function compParseKg(c) {
   const mt = /transmisi[oó]n(?:es)?(?:\s+abiertas)?\s*([0-9]+(?:[.,][0-9]+)?|—)\s*kg(?!\s*\/)/i.exec(c.notes || '');
   const deNota = (s) => (!s || s === '—') ? null : num(s.replace(',', '.'));
   const mTot = /consumo total coronas a la fecha\s*([0-9]+(?:[.,][0-9]+)?)\s*L/i.exec(c.notes || '');
+  /* Consumo TOTAL de varios días (ej. El Naranjo 470 L en 22 días,
+   * Kevin 23/12/2026): guardar el periodo para promediar por día
+   * en TODOS los ingenios, no tratar el total como un día. */
+  const mDias = /(\d+(?:[.,]\d+)?)\s*d[ií]as\s+de\s+zafra/i.exec(c.notes || '')
+    || /periodo\s*(\d+(?:[.,]\d+)?)\s*d[ií]as/i.exec(c.notes || '');
+  const mHoras = /periodo\s*(\d+(?:[.,]\d+)?)\s*h\b/i.exec(c.notes || '');
+  const diasPeriodo = mDias ? parseFloat(mDias[1].replace(',', '.'))
+    : (mHoras ? parseFloat(mHoras[1].replace(',', '.')) / 24 : 1);
   return {
+    diasPeriodo: diasPeriodo > 0 ? diasPeriodo : 1,
     chumaceras: mTot ? null : (num(c.consumption_day_kg) ?? (m ? deNota(m[1]) : null)),
     coronas: m ? deNota(m[2]) : (mTot ? deNota(mTot[1]) * 0.892 : null),
     transmisiones: (m ? deNota(m[3]) : null) ?? (mt ? deNota(mt[1]) : null),
@@ -269,20 +278,25 @@ function compPromedioUltimos7(capturas, consumos) {
     const clave = `${fecha}|${sistema}`;
     mapa.set(clave, (mapa.get(clave) || 0) + Number(kg));
   };
-  (consumos || []).forEach((c) => { if (c) acumular(porFechaSistema, c.fecha, c.sistema, c.kgDia); });
+  (consumos || []).forEach((c) => { if (c) porFechaSistema.set(`${c.fecha}|${c.sistema}`, { kgDia: c.kgDia, dias: Number(c.dias) > 0 ? Number(c.dias) : 1 }); });
   const deCapturas = new Map();
   (capturas || []).forEach((c) => {
     if (!c || !c.kg) return;
-    ['chumaceras', 'coronas', 'transmisiones'].forEach((k) =>
-      acumular(deCapturas, c.fecha, k, c.kg[k]));
+    const dias = Number(c.dias) > 0 ? Number(c.dias) : 1;
+    ['chumaceras', 'coronas', 'transmisiones'].forEach((k) => {
+      if (c.kg[k] === null || c.kg[k] === undefined) return;
+      deCapturas.set(`${c.fecha}|${k}`, { kgDia: Number(c.kg[k]) / dias, dias });
+    });
   });
   deCapturas.forEach((v, clave) => porFechaSistema.set(clave, v));
   const promedio = {};
   for (const ap of ['chumaceras', 'coronas', 'transmisiones']) {
     const vals = [...porFechaSistema.entries()]
-      .filter(([k]) => k.endsWith('|' + ap)).map(([, v]) => v);
+      .filter(([k]) => k.endsWith('|' + ap))
+      .map(([, v]) => (typeof v === 'number' ? { kgDia: v, dias: 1 } : v));
+    const diasTot = vals.reduce((a, v) => a + (v.dias || 1), 0);
     promedio[ap] = vals.length
-      ? { kgDia: vals.reduce((a, v) => a + v, 0) / vals.length, dias: vals.length }
+      ? { kgDia: vals.reduce((a, v) => a + v.kgDia * (v.dias || 1), 0) / diasTot, dias: Math.round(diasTot) }
       : null;
   }
   return promedio;
@@ -363,16 +377,20 @@ async function loadCompendio() {
         const fecha = String(t.log_date || '').slice(0, 10);
         if (!sistema || !fecha || fecha < domingo || fecha > sabado || !ingenioNombre) return;
         if (t.client_uuid) { if (vistos.has(t.client_uuid)) return; vistos.add(t.client_uuid); }
+        const horas = Number(t.hours_measured) || 24;
         let kgDia = (t.consumption_24h_kg === null || t.consumption_24h_kg === undefined)
           ? null : Number(t.consumption_24h_kg);
-        if ((kgDia === null || isNaN(kgDia)) && t.consumption_kg !== null && t.consumption_kg !== undefined) {
-          const horas = Number(t.hours_measured) || 24;
-          kgDia = Math.round((Number(t.consumption_kg) / (horas / 24)) * 10) / 10;
+        /* Periodo multi-día en TODOS los ingenios: el promedio es
+         * total ÷ días del periodo (hours_measured), aunque
+         * consumption_24h traiga el total. */
+        if (t.consumption_kg !== null && t.consumption_kg !== undefined
+            && (horas > 24 || kgDia === null || isNaN(kgDia))) {
+          kgDia = Number(t.consumption_kg) / (horas / 24);
         }
         if (kgDia === null || isNaN(kgDia)) return;
         const base = compClave(ingenioNombre);
         (consumosPorBase[base] = consumosPorBase[base] || [])
-          .push({ fecha, sistema, kgDia });
+          .push({ fecha, sistema, kgDia, dias: Math.max(1, horas / 24) });
       };
       if (!testMode) {
         const { data: tanks } = await sb.from('tank_logs')
@@ -416,14 +434,19 @@ async function loadCompendio() {
       const prog = PROGRAMA_SEMANAL[base];
       const mios = dias.filter((r) => r._base === base && r.capture_date <= sabado);
       const semana = mios.filter((r) => r.capture_date >= domingo && r.capture_date <= sabado);
-      const suma = (lista, campo) => {
+      const suma = (lista, campo, prorratearSemana) => {
         let s = null;
-        lista.forEach((r) => { const v = compParseKg(r)[campo]; if (v !== null) s = (s || 0) + v; });
+        lista.forEach((r) => {
+          const parsed = compParseKg(r); const v = parsed[campo];
+          if (v === null) return;
+          const dias = parsed.diasPeriodo > 0 ? parsed.diasPeriodo : 1;
+          s = (s || 0) + (prorratearSemana ? v * Math.min(7, dias) / dias : v);
+        });
         return s;
       };
-      const realSemCh = suma(semana, 'chumaceras'), realSemCor = suma(semana, 'coronas');
+      const realSemCh = suma(semana, 'chumaceras', true), realSemCor = suma(semana, 'coronas', true);
       const realFechaCh = suma(mios, 'chumaceras'), realFechaCor = suma(mios, 'coronas');
-      const primera = mios.length ? mios.map((r) => r.capture_date).sort()[0] : null;
+      const primera = mios.length ? mios.map((r) => compSumDias(r.capture_date, -(Math.ceil(compParseKg(r).diasPeriodo || 1) - 1))).sort()[0] : null;
       const diasFecha = primera ? compDiasEntre(primera, sabado) : null;
       /* Semana del ingenio desde su primera captura en la app. */
       const semanaNum = compSemanaDeIngenio(primera, domingo);
@@ -491,7 +514,7 @@ async function loadCompendio() {
         { clave: 'transmisiones', nombre: 'Transmisiones abiertas', lubricante: lubsIng.transmisiones },
       ].filter((ap) => ap.lubricante);
       const promedio7 = compPromedioUltimos7(
-        semana.map((r) => ({ fecha: r.capture_date, kg: compParseKg(r) })),
+        semana.map((r) => { const kg = compParseKg(r); return { fecha: r.capture_date, kg, dias: kg.diasPeriodo || 1 }; }),
         consumosPorBase[base] || []);
       const sisUltimo = [...mios]
         .sort((a, b) => String(a.capture_date).localeCompare(String(b.capture_date)) ||
