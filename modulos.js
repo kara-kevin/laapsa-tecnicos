@@ -871,6 +871,28 @@ async function cgCalcularYGuardar() {
    * formulario con los valores intactos y todavía no guarda nada;
    * «Aceptar y guardar» guarda como siempre. */
   const negativos = Object.entries(porSistema).filter(([, s]) => s.kg < 0);
+  /* Kevin 27/12/2026: consumo negativo NO se guarda, en ningún
+   * ingenio ni usuario. Aviso de error en las mediciones y regreso
+   * al formulario sin guardar fila ni lectura. */
+  if (negativos.length) {
+    const detalleNeg = negativos.map(([k, s]) =>
+      `<p><strong>${esc(CG_SISTEMAS[k].label)}</strong> da <strong>${cgFmtKg(s.kg, cgLubricanteSistema(k))}</strong>: hoy hay más lubricante que en la medida anterior.<br><span class="muted small">${s.partes.map(esc).join('<br>')}</span></p>`).join('');
+    await cgDialogo({
+      titulo: 'Error en las mediciones: consumo negativo',
+      cuerpo: detalleNeg +
+        '<p>Revisa si hubo <strong>relleno, trasvase o cambio de tambo</strong> entre las medidas (márcalo en el formulario), o si una medida va <strong>invertida</strong> (vacío vs nivel, cm vs pulgadas).</p><p><strong>No se guardó nada.</strong> Corrige las medidas y vuelve a calcular.</p>',
+      botones: [{ texto: 'Corregir medidas', valor: false, clase: 'btn-yellow' }],
+    });
+    $('cg-resultado').innerHTML = '<div class="notice warn"><strong>Error en las mediciones: consumo negativo, no se guardó nada.</strong><br>' +
+      negativos.map(([k, s]) => `${esc(CG_SISTEMAS[k].label)}: ${cgFmtKg(s.kg, cgLubricanteSistema(k))} · ${s.partes.map(esc).join(' · ')}`).join('<br>') +
+      '<br>Revisa si hubo relleno/trasvase/cambio de tambo o una medida invertida (vacío vs nivel).</div>';
+    const primeroNeg = detalle.length ? $('cg-hoy-' + detalle[0].medida.id) : $('cg-calcular');
+    if (primeroNeg) {
+      primeroNeg.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => primeroNeg.focus(), 250);
+    }
+    return;
+  }
   /* Semana del ingenio para el parámetro (asentamiento primeras
    * semanas); sin primera captura, parámetro estable. */
   const semanaIngenio = typeof compSemanaDeIngenio === 'function'
@@ -1012,7 +1034,8 @@ function cgNombreTecnico() {
  * que cambió la cifra), se actualiza en vez de duplicar. */
 async function cgSincronizar(row, sistema, finalKgDia) {
   if (typeof testMode !== 'undefined' && testMode) return false;
-  if (!currentUser || !navigator.onLine || row.gastoKg === null) return false;
+  if (!currentUser || !navigator.onLine || row.gastoKg === null || row.gastoKg < 0) return false;
+  if (finalKgDia !== null && finalKgDia !== undefined && Number(finalKgDia) < 0) return false;
   const ingenioId = ingenioIdByKey(row.ingenio);
   if (!ingenioId) return false;
   const kgDiaFinal = (finalKgDia === null || finalKgDia === undefined || isNaN(Number(finalKgDia)))

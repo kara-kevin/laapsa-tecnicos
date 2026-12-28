@@ -998,6 +998,7 @@ function repAnclaFoto024(col, base, id, nombre, rId, bytes) {
     + `<xdr:clientData/></xdr:twoCellAnchor>`;
 }
 
+
 /* Delineado FOR-024 aprobado por Kevin 23/12/2026: mismo formato,
  * contorno azul marino por columna/bloque, filas alternadas de la
  * plantilla, estatus rojo/verde en A y «Abierto» en G si no cierra. */
@@ -1102,8 +1103,7 @@ async function repGenerar024(plantilla, datos) {
   const esMayor024 = (a) => /contaminaci[oó]n|mec[aá]nic|cr[ií]tic|tapad|obstruid|roto|rota|fuga|desgaste|calentamiento|golpeteo|vibraci[oó]n|sin lubricaci[oó]n|no lubrica|enfriamiento|deficiencia|falla|da[ñn]o|fisura|deformaci[oó]n|holgura|backlash|brincoteo/i
     .test(`${a.title || ''} ${a.description || ''}`);
   const hallazgos = [...datos.anomalies]
-    .filter((a) => esMayor024(a) || !esManual024(a))
-    .filter((a) => !(esManual024(a) && !esMayor024(a)))
+    .filter((a) => esMayor024(a))
     .map((a) => esManual024(a) && esMayor024(a)
       ? { ...a, description: String(a.description || '').replace(/[^.]*lubricaci[oó]n manual[^.]*\.?/gi, '').trim() }
       : a)
