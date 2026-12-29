@@ -452,21 +452,65 @@ function repInventarioDeNota(notas) {
   if (!m) return null;
   return { '46K': repNum(m[1]), Viscopren: repNum(m[2]), BR25000: repNum(m[3]) };
 }
+/* Kevin (28/12/2026): lo que va en rojo en la captura (notas
+ * internas de Kara) NO se anexa a observaciones/tareas del día.
+ * En captures.notes la observación del técnico viene mezclada con
+ * notas de revisión entre corchetes («[Kara: ...]», «[dudoso]»,
+ * «[23 dudoso]», lecturas insertadas) y a veces con procedencia y
+ * datos de carga. Al imprimir FOR-023/024/025 va ÚNICAMENTE el
+ * texto del técnico: se quita todo segmento entre corchetes, las
+ * notas «Kara:» sin corchetes y los segmentos de procedencia/carga
+ * (cargado por Kara, consumo escrito, medidas, inventario,
+ * parámetros, «sin observación escrita»). No se borra nada de la
+ * base; el filtro es solo del generador, para todos los ingenios. */
+function repQuitarCorchetes(texto) {
+  let salida = ''; let nivel = 0;
+  for (const ch of String(texto || '')) {
+    if (ch === '[') { nivel++; continue; }
+    if (ch === ']') { if (nivel > 0) nivel--; continue; }
+    if (nivel === 0) salida += ch;
+  }
+  return salida;
+}
+const REP_SEGMENTO_INTERNO = new RegExp([
+  'cargado por Kara', 'revisi[oó]n de Kara', 'prellenad[oa] por Kara',
+  'consumo escrito', '^\\s*medidas\\s*:', '^\\s*inventario\\b[^.]*\\btambos\\b',
+  'par[aá]metro (chumaceras|coronas)\\s*:',
+  'sin observaci[oó]n(es)? escrita', 'sin observaci[oó]n en el (Excel|formato|reporte)',
+  'd[ií]a de zafra\\s*/\\s*TCH[^.]*en blanco', 'se carg[oó] la [uú]ltima',
+  'm[aá]xima sin Donelly', 'queda(n)? en rojo',
+  '^\\s*FOR-021\\b[^.]*\\bcargado\\b', '^\\s*Registro del d[ií]a\\s*:',
+].join('|'), 'i');
+function repLimpiarTextoTecnico(texto) {
+  let t = repQuitarCorchetes(texto);
+  // Nota «Kara: ...» sin corchetes: interna hasta el fin del texto.
+  t = t.replace(/(^|[\s.;])Kara\s*:[\s\S]*$/i, '$1');
+  t = t.replace(/\((?:dudoso|ilegible|sin confirmar)\)/gi, '');
+  // Etiquetas de página/procedencia: se queda el texto, no la etiqueta.
+  t = t.replace(/\bP[aá]g(?:ina)?\.?\s*[12]\s*:\s*/gi, '');
+  const segmentos = t.split(/\s*;\s*|\n+|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ])/);
+  t = segmentos
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && !REP_SEGMENTO_INTERNO.test(seg))
+    .join('. ');
+  t = t.replace(/\s+/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .replace(/([.!?])\s*\1+/g, '$1')
+    .replace(/^\s*[.,;:]\s*/, '')
+    .trim();
+  if (t && !/[.!?]$/.test(t)) t += '.';
+  return t;
+}
 function repObservacionDeNota(notas) {
   /* Kevin (22/12/2026): en comentarios/observaciones del reporte
-   * va SOLO la observación del técnico. Fuera la procedencia y
-   * los datos de carga («FOR-021 ... cargado por Kara...»,
-   * consumo escrito, medidas, inventario, parámetros), que ya
-   * van en sus columnas. Si la nota trae «Observaciones:», se
-   * toma solo lo que sigue; si es pura nota de carga sin
-   * observación, queda en blanco. */
+   * va SOLO la observación del técnico. Si la nota trae
+   * «Observaciones:», se toma solo lo que sigue; en todo caso se
+   * limpian notas internas de Kara/corchetes/procedencia con
+   * repLimpiarTextoTecnico (Kevin 28/12/2026). */
   const texto = String(notas || '').trim();
   const m = /observaciones?\s*:\s*/i.exec(texto);
-  if (m) return texto.slice(m.index + m[0].length).trim();
-  const primera = texto.split('\n')[0].trim();
-  if (/^Registro del día:/i.test(primera)) return '';
-  if (/cargado por Kara|consumo escrito|medidas\s*:|inventario\s|par[aá]metro (chumaceras|coronas)\s*:/i.test(primera)) return '';
-  return primera;
+  const base = m ? texto.slice(m.index + m[0].length) : texto;
+  return repLimpiarTextoTecnico(base);
 }
 /* Parámetro de lubricación (ciclos/tiempos) guardado en notes al
  * guardar Registro del día: «parámetro chumaceras: ...; parámetro
@@ -1139,10 +1183,14 @@ async function repGenerar024(plantilla, datos) {
     const base = 2 + i * 3;
     poner(base, 'A', i + 1);
     if (a.anomaly_date) poner(base, 'B', repFechaSerial(String(a.anomaly_date).slice(0, 10)));
+    /* Solo texto del técnico: sin notas [Kara:]/[dudoso] ni
+     * procedencia (Kevin 28/12/2026), igual que FOR-023/025. */
+    const cierreLimpio = a.status === 'cerrada' && a.closure_notes
+      ? repLimpiarTextoTecnico(a.closure_notes) : '';
     poner(base, 'C', repTextoUnidadVisible(
-      [a.title, a.description,
-        a.status === 'cerrada' && a.closure_notes ? `Cierre: ${a.closure_notes}` : null,
-      ].filter(Boolean).join('. '), lubs024));
+      [repLimpiarTextoTecnico(a.title), repLimpiarTextoTecnico(a.description),
+        cierreLimpio ? `Cierre: ${cierreLimpio}` : null,
+      ].filter(Boolean).join(' '), lubs024));
     if (a.responsible) poner(base, 'E', a.responsible);
     if (a.status === 'cerrada' && a.closure_date) {
       poner(base, 'G', repFechaSerial(String(a.closure_date).slice(0, 10)));
