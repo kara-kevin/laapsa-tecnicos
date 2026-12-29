@@ -263,7 +263,7 @@ html[data-tema="oscuro"] .rr-alerta-lista{background:#3a2703;border-color:#fdb02
 @media(max-width:600px){.foto-acciones{grid-template-columns:1fr}}
 .foto-picker{position:relative}
 .foto-picker .foto-btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:60px;margin:0;padding:14px 16px;font-size:16px;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none}
-.foto-picker .foto-input{position:absolute;inset:0;z-index:2;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px}
+.foto-picker .foto-input{position:absolute;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0;pointer-events:none;font-size:16px}
 .foto-picker .foto-input:focus-visible + .foto-btn{box-shadow:var(--ring)}
 .foto-picker:active .foto-btn{transform:scale(.98)}
 
