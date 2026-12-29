@@ -693,9 +693,12 @@ async function repGenerar023(plantilla, datos) {
       }
     }
   });
-  /* Acumulativo de zafra: un bloque por día desde el primer dato
-   * (captura o temperatura) hasta el sábado de la semana elegida,
-   * no solo la semana (Kevin 20/12/2026). */
+  /* Acumulativo de zafra (Kevin 20 y 28/12/2026): un bloque por
+   * día desde el inicio de zafra del ingenio (o el primer dato si
+   * no se conoce) hasta el último dato registrado. NO se corta al
+   * sábado de la semana elegida: con el corte anterior, descargar
+   * el lunes dejaba fuera domingo y lunes y López Mateos salía
+   * con solo 6 días (21-26/12). */
   const capsTodas = datos.capturesTodas || datos.captures;
   const tempsTodas = datos.temperaturesTodas || datos.temperatures;
   const fechasTodas = [...new Set([
@@ -704,8 +707,12 @@ async function repGenerar023(plantilla, datos) {
   ])].filter(Boolean).sort();
   const dias = [];
   if (fechasTodas.length) {
-    const d0 = new Date(fechasTodas[0] + 'T12:00:00');
-    const d1 = new Date(datos.semana.sabado + 'T12:00:00');
+    const inicioZafra = datos.inicioZafra ||
+      (typeof INICIO_ZAFRA !== 'undefined' ? INICIO_ZAFRA[datos.ingenioNorm] : null);
+    const primera = inicioZafra && inicioZafra < fechasTodas[0]
+      ? inicioZafra : fechasTodas[0];
+    const d0 = new Date(primera + 'T12:00:00');
+    const d1 = new Date(fechasTodas[fechasTodas.length - 1] + 'T12:00:00');
     for (let d = new Date(d0); d <= d1; d = new Date(d.getTime() + 86400000)) {
       dias.push(d.toISOString().slice(0, 10));
     }
@@ -1894,8 +1901,10 @@ async function repDatosIngenio(ingenioKeySel, semana, conFotos024) {
     captures: capsSemana, temperatures: tempsSemana, anomalies,
     /* FOR-023 acumulativo de zafra (Kevin 20/12/2026): todos los
      * días desde el primer dato hasta el sábado elegido. */
-    capturesTodas: captures.filter((c) => c.capture_date && c.capture_date <= semana.sabado),
-    temperaturesTodas: temperatures.filter((t) => t.capture_date && t.capture_date <= semana.sabado),
+    capturesTodas: captures.filter((c) => c.capture_date),
+    temperaturesTodas: temperatures.filter((t) => t.capture_date),
+    inicioZafra: (typeof INICIO_ZAFRA !== 'undefined'
+      ? INICIO_ZAFRA[normTexto(ing ? ing.name : ingenioKeySel)] : null) || null,
     totales, inventario: ultimoInv, lubricantes, tambosPorSemana,
     parametrosResumen: repParametrosResumen(captures, semana.sabado), fotos024Faltantes,
     diasConReporte, tempMaxima, observaciones,

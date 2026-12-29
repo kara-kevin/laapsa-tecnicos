@@ -138,6 +138,7 @@ const INICIO_ZAFRA = {
   'panuco': '2026-11-16', 'plan de san luis': '2026-12-05',
   'tres valles': '2026-11-20', 'tala tandem a': '2026-12-04',
   'tala tandem b': '2026-12-04', 'el naranjo': '2026-11-27',
+  'adolfo lopez mateos': '2026-11-28', 'el mante': '2026-11-20',
 };
 /* Semana del ingenio (1-based): semana 1 = semana domingo-sábado
  * del inicio de zafra conocido o, si no se conoce, de la primera
