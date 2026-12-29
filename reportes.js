@@ -1151,7 +1151,7 @@ async function repGenerar024(plantilla, datos) {
    * problema mayor y se omite la mención manual al imprimir. */
   const esManual024 = (a) => /lubricaci[oó]n manual|se lubric[oó] manual|manual(?:mente)?\s+(?:chumacera|corona)/i
     .test(`${a.title || ''} ${a.description || ''}`);
-  const esMayor024 = (a) => /contaminaci[oó]n|mec[aá]nic|cr[ií]tic|tapad|obstruid|roto|rota|fuga|desgaste|calentamiento|golpeteo|vibraci[oó]n|sin lubricaci[oó]n|no lubrica|enfriamiento|deficiencia|falla|da[ñn]o|fisura|deformaci[oó]n|holgura|backlash|brincoteo/i
+  const esMayor024 = (a) => /contaminaci[oó]n|mec[aá]nic|cr[ií]tic|tapad|obstruid|roto|rota|quebrad|capad|degollad|fuga|desgaste|calentamiento|golpeteo|vibraci[oó]n|sin lubricaci[oó]n|no lubrica|enfriamiento|deficiencia|falla|da[ñn]o|fisura|deformaci[oó]n|holgura|backlash|brincoteo/i
     .test(`${a.title || ''} ${a.description || ''}`);
   const hallazgos = [...datos.anomalies]
     .filter((a) => esMayor024(a))
