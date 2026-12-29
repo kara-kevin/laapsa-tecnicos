@@ -819,10 +819,10 @@ async function rdConsultarRevisionKara() {
   const ingenio = $('reg-ingenio').value;
   const fecha = $('reg-fecha').value || todayMX();
   const tecnico = $('reg-tecnico').value.trim();
-  // La clave es solo el ingenio: aplicar una revisión ajusta la fecha
-  // (y el técnico) a los del reporte, y eso no debe reiniciar el
-  // control de "ya aplicada" ni pisar correcciones del técnico.
-  if (ingenio !== rrClaveConsulta) { rrClaveConsulta = ingenio; rrRevisionAplicadaId = null; }
+  // La clave es ingenio+fecha en pantalla: cambiar de día debe
+  // buscar la hoja de ese día, no dar por aplicada la anterior.
+  const clave = ingenio + '|' + fecha;
+  if (clave !== rrClaveConsulta) { rrClaveConsulta = clave; rrRevisionAplicadaId = null; }
   if (!ingenio) {
     rdEstadoKara('Esperando revisión de Kara ⏳');
     rrMsg('Elige el ingenio y la app buscará sola la revisión de Kara.', 'warn');
@@ -863,19 +863,15 @@ async function rdConsultarRevisionKara() {
     }
     const filas = (data || []).filter((r) => rrNorm(rrIngenioFila(r)) === rrNorm(ingenio));
     const revisadas = filas.filter((r) => r.estado === 'revisada' && r.datos);
-    /* Prioridad: misma fecha y técnico, misma fecha, y si no, la
-     * revisada más reciente del ingenio (últimos 14 días respecto a
-     * la fecha en pantalla) ajustando la fecha a la del reporte. */
-    const enVentana = (r) => {
-      const f = rrFechaFila(r);
-      if (!f) return true;
-      const dias = (Date.parse(fecha) - Date.parse(f)) / 86400000;
-      return isNaN(dias) || (dias >= -1 && dias <= 14);
-    };
+    /* SOLO la hoja del día en pantalla (Kevin/Daniel 29/12/2026):
+     * antes, si la foto nueva aún estaba pendiente, caía a la
+     * revisada más reciente de los últimos 14 días y precargaba la
+     * lectura anterior en silencio. Nunca cruzar fecha ni ingenio:
+     * misma fecha y técnico, o misma fecha; si la de hoy sigue
+     * pendiente se avisa abajo y no se carga ninguna anterior. */
     const revisada =
       revisadas.find((r) => rrFechaFila(r) === fecha && tecnico && rrNorm(r.tecnico) === rrNorm(tecnico)) ||
-      revisadas.find((r) => rrFechaFila(r) === fecha) ||
-      revisadas.find(enVentana) || null;
+      revisadas.find((r) => rrFechaFila(r) === fecha) || null;
     if (revisada) {
       const fechaRev = rrFechaFila(revisada);
       const tecnicoRev = revisada.tecnico || '';
@@ -906,9 +902,12 @@ async function rdConsultarRevisionKara() {
       rrDetenerConsulta();
       return 'revisada';
     }
-    if (revisadas.length) {
+    const pendHoy = filas.find((r) => r.estado === 'pendiente_kara' && rrFechaFila(r) === fecha);
+    if (pendHoy) {
+      rrMsg(`Tu foto de ${ingenio} del ${rrFechaBonita(fecha)} ya llegó y Kara la está revisando. No cargué la lectura anterior; esta pantalla se prellena sola en cuanto termine. También puedes llenar a mano desde ya.`, 'warn');
+    } else if (revisadas.length) {
       const r0 = revisadas[0];
-      rrMsg(`La revisión más reciente de Kara en ${ingenio} es del ${rrFechaBonita(rrFechaFila(r0))}${r0.tecnico ? ` (${r0.tecnico})` : ''}, muy anterior a esta fecha, y no la apliqué. Sube la foto de este día en Preregistro o llena a mano.`, 'warn');
+      rrMsg(`Kara aún no revisa una foto de ${ingenio} del ${rrFechaBonita(fecha)}. La revisión más reciente es del ${rrFechaBonita(rrFechaFila(r0))}${r0.tecnico ? ` (${r0.tecnico})` : ''} y no la apliqué para no cargar la lectura anterior. Sube la foto de este día en Preregistro o llena a mano.`, 'warn');
     } else if (filas.some((r) => r.estado === 'pendiente_kara')) {
       const pend = filas.find((r) => r.estado === 'pendiente_kara');
       rrMsg(`Kara está revisando las fotos de ${ingenio} del ${rrFechaBonita(rrFechaFila(pend))}${pend.tecnico ? ` (${pend.tecnico})` : ''}. Esta pantalla se actualiza sola en cuanto termine; también puedes llenar a mano desde ya.`, 'warn');
