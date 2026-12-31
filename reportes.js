@@ -1944,8 +1944,14 @@ async function repDatosIngenio(ingenioKeySel, semana, conFotos024) {
   }
   return {
     ingenio: ingenioKeySel,
-    grupo: repGrupoDeIngenio(ing ? ing.name : ingenioKeySel),
-    ingenioNorm: normTexto(ing ? ing.name : ingenioKeySel),
+    grupo: repGrupoDeIngenio(ingenioKeySel),
+    /* ingenioNorm con tándem: ing.name es solo «Tala» y el tándem
+     * va aparte (ing.tandem); usar ing.name dejaba «tala», clave
+     * que no existe en PROGRAMA_SEMANAL/PROGRAMA_TANDEM_KG_DIA, y
+     * el parámetro de la gráfica FOR-025 salía en blanco en Tala
+     * A y B aun con la corrección v107. La clave del selector
+     * (ingenioKeySel) sí trae «Tala · Tándem B». */
+    ingenioNorm: normTexto(ingenioKeySel),
     molinos: ing ? ing.molinos : 7,
     tecnico: ing ? ing.tecnico : '',
     semana, numeroSemana,
@@ -1956,7 +1962,7 @@ async function repDatosIngenio(ingenioKeySel, semana, conFotos024) {
     capturesTodas: captures.filter((c) => c.capture_date),
     temperaturesTodas: temperatures.filter((t) => t.capture_date),
     inicioZafra: (typeof INICIO_ZAFRA !== 'undefined'
-      ? INICIO_ZAFRA[normTexto(ing ? ing.name : ingenioKeySel)] : null) || null,
+      ? INICIO_ZAFRA[normTexto(ingenioKeySel)] : null) || null,
     totales, inventario: ultimoInv, lubricantes, tambosPorSemana,
     parametrosResumen: repParametrosResumen(captures, semana.sabado), fotos024Faltantes,
     diasConReporte, tempMaxima, observaciones,
