@@ -1288,16 +1288,20 @@ async function repGenerar024(plantilla, datos) {
 function repProgramaCompendio(ingenioNorm, sistema) {
   if (typeof PROGRAMA_SEMANAL === 'undefined' ||
       typeof compProgramaSemana !== 'function') return null;
-  const base = String(ingenioNorm || '').replace(/\s+(?:tandem\s+)?[ab]$/, '');
-  const prog = PROGRAMA_SEMANAL[base];
-  if (!prog || !prog[sistema]) return null;
-  /* Parámetro por tándem (Tala chumaceras A 35 / B 23.3 kg/día):
-   * la gráfica de cada tándem usa su parámetro, no el total. */
+  /* Parámetro por tándem (Tala A 35/17.6, B 23.3/11.7 kg/día,
+   * Kevin): primero el nombre completo. Quitar «tándem b» dejaba
+   * la clave «tala», que no existe en PROGRAMA_SEMANAL, y la
+   * gráfica salía sin parámetro aunque sí estaba registrado. */
   const porTandem = typeof PROGRAMA_TANDEM_KG_DIA !== 'undefined'
     ? PROGRAMA_TANDEM_KG_DIA[String(ingenioNorm || '')] : null;
   if (porTandem && porTandem[sistema] != null) {
-    return { ...prog, [sistema]: { semanas: [], kgDia: porTandem[sistema] } };
+    return { [sistema]: { semanas: [], kgDia: porTandem[sistema] } };
   }
+  const completo = PROGRAMA_SEMANAL[String(ingenioNorm || '')];
+  if (completo && completo[sistema]) return completo;
+  const base = String(ingenioNorm || '').replace(/\s+(?:tandem\s+)?[ab]$/, '');
+  const prog = PROGRAMA_SEMANAL[base];
+  if (!prog || !prog[sistema]) return null;
   return prog;
 }
 function repSeriesGrafica(datos, sistema) {
